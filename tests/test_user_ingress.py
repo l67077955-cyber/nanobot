@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from nanobot.groupchat.runtime.mailbox import ConversationPool, MailboxHub
 from nanobot.groupchat.runtime.round_lifecycle import RoundLifecycle
 from nanobot.groupchat.runtime.user_ingress import (
@@ -89,6 +91,38 @@ class TestMidRoundInterjection:
         action = await ingress.handle_round_message("没有pool也行")
         assert action is IngressAction.DELIVERED
         assert not mb._queues["Kirk"].empty()
+
+    @pytest.mark.parametrize("agent_count", [1, 2, 4])
+    @pytest.mark.parametrize("failure_site", ["interrupt", "history", "receipt"])
+    async def test_post_commit_failure_cannot_duplicate_delivery(self, agent_count, failure_site):
+        """PROPERTY: once mailbox delivery commits, later failures are not retryable.
+
+        The round listener retries any exception from ``handle_round_message``.
+        Therefore an exception from interrupt, history, or receipt work after
+        ``mailbox.send`` would deliver the same user message twice on retry.
+        Varying both failure boundary and fanout checks the finite matrix.
+        """
+        agents = tuple(f"agent-{i}" for i in range(agent_count))
+        ingress, engine, mb, _lc, _pool = _ingress(agents=agents)
+
+        def fail_sync(*_args) -> None:
+            raise RuntimeError("channel unavailable after mailbox commit")
+
+        async def fail_async(*_args) -> None:
+            fail_sync()
+
+        if failure_site == "interrupt":
+            mb.interrupt_busy_agents = fail_sync
+        elif failure_site == "history":
+            engine._add_message = fail_sync
+        else:
+            engine._send = fail_async
+
+        action = await ingress.handle_round_message("deliver exactly once")
+
+        assert action is IngressAction.DELIVERED
+        assert engine.history.count(("用户", "deliver exactly once")) <= 1
+        assert all(mb._queues[name].qsize() == 1 for name in agents)
 
 
 class TestWindingDownRequeue:

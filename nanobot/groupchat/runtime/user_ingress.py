@@ -138,13 +138,36 @@ class UserIngress:
 
         self._mailbox.create("用户")
         delivered = self._mailbox.send("用户", ["All"], msg)
-        interrupted = self._mailbox.interrupt_busy_agents("用户")
-        self._engine._add_message("用户", msg)
+        # ``mailbox.send`` is the delivery commit point.  The round listener
+        # retries any exception escaping this method, so presentation work
+        # after this line must never make a committed message look retryable
+        # (doing so duplicates it in every recipient mailbox).
+        interrupted = 0
+        try:
+            interrupted = self._mailbox.interrupt_busy_agents("用户")
+        except Exception:  # noqa: BLE001 — delivery already committed
+            logger.exception(
+                "UserIngress: interrupt failed after committed delivery; not retrying: {}",
+                msg[:60],
+            )
+        try:
+            self._engine._add_message("用户", msg)
+        except Exception:  # noqa: BLE001 — delivery already committed
+            logger.exception(
+                "UserIngress: history write failed after committed delivery; not retrying: {}",
+                msg[:60],
+            )
 
-        echo = user_interjection_msg(msg)
-        if self._pool is not None:
-            echo = f"{echo}\n  {self._pool.status()}"
-        await self._engine._send(echo)
+        try:
+            echo = user_interjection_msg(msg)
+            if self._pool is not None:
+                echo = f"{echo}\n  {self._pool.status()}"
+            await self._engine._send(echo)
+        except Exception:  # noqa: BLE001 — delivery already committed
+            logger.exception(
+                "UserIngress: receipt failed after committed delivery; not retrying: {}",
+                msg[:60],
+            )
         logger.info(
             "UserIngress: interjected ({} delivered, {} interrupted): {}",
             delivered, interrupted, msg[:60],
