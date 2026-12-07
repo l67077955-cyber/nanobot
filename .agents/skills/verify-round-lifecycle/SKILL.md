@@ -44,12 +44,16 @@ the whole broadcast implementation.
 
 ## Coverage and synchronization
 
-Covered code at sync commit `c50fbed24c9ef557c3674d1a7fb5b69d2f3e22e8`:
+Covered code at sync commit `f5a0f155d3f220777b16ba33edf206c6c86b0b62`:
 
 - `nanobot/groupchat/runtime/round_lifecycle.py`: all transitions and queries
 - `tests/test_round_lifecycle.py`: behavioral examples mirrored by graph properties
 - `nanobot/groupchat/runtime/run_loop.py`: assumption that the retained reason is
   readable after `mark_ended()` through `session_should_stop`
+- `nanobot/groupchat/runtime/broadcast.py` and
+  `nanobot/groupchat/runtime/tools/chatroom_tools.py`: assumption that callers
+  pass only the five teardown reasons above, and `leader_exempt=True` only with
+  `leader_end_discussion`
 
 When covered code changes after the sync commit, inspect the diff, rerun the
 checker and `python3 -m pytest tests/test_round_lifecycle.py -q`, and move the sync
