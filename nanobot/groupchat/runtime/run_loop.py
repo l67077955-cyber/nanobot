@@ -110,8 +110,6 @@ async def run_loop(engine: Any) -> None:
         rounds = 0
         stop_after_this_round = False
         while engine._running and not stop_after_this_round:
-            rounds += 1
-
             # Wait for user input (block until user sends something)
             user_input = None
             while engine._running:
@@ -131,8 +129,9 @@ async def run_loop(engine: Any) -> None:
             # Record + uniform receipt via UserIngress — the single
             # acknowledgement policy shared by every user-message path
             # (mid-round interjection / requeue-at-boundary / new round).
-            await open_round_with(engine, user_input)
+            rounds += 1
             engine._round = rounds
+            await open_round_with(engine, user_input)
 
             # Determine speaking order
             speak_order = list(engine._active_agents)

@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>nanobot 系统全景</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+:root {
+  --ground: #F6F7F5;
+  --surface: #FDFEFD;
+  --ink: #1F2523;
+  --muted: #5B6560;
+  --hairline: #D8DDD8;
+  --c-ing: #33628A;
+  --c-run: #0E7C6B;
+  --c-hist: #8F6400;
+  --c-prov: #A34A00;
+  --c-mod: #6A5A99;
+  --c-ext: #7C847F;
+  --warn-bg: #F7F0E2;
+  --warn-ink: #7A5410;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground: #151816;
+    --surface: #1D211F;
+    --ink: #E8EBE8;
+    --muted: #9CA49F;
+    --hairline: #323834;
+    --c-ing: #85B1D6;
+    --c-run: #57C0A8;
+    --c-hist: #D9A93F;
+    --c-prov: #E28E58;
+    --c-mod: #AB9DD8;
+    --c-ext: #838B86;
+    --warn-bg: #2B2519;
+    --warn-ink: #D9A93F;
+  }
+}
+:root[data-theme="dark"] {
+  --ground: #151816;
+  --surface: #1D211F;
+  --ink: #E8EBE8;
+  --muted: #9CA49F;
+  --hairline: #323834;
+  --c-ing: #85B1D6;
+  --c-run: #57C0A8;
+  --c-hist: #D9A93F;
+  --c-prov: #E28E58;
+  --c-mod: #AB9DD8;
+  --c-ext: #838B86;
+  --warn-bg: #2B2519;
+  --warn-ink: #D9A93F;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: "IBM Plex Sans", "Noto Sans SC", -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+main { max-width: 1180px; margin: 0 auto; padding: 56px 28px 72px; }
+header.page { margin-bottom: 48px; }
+h1 {
+  font-size: 30px; line-height: 1.25; margin: 0 0 10px;
+  font-weight: 700; letter-spacing: -0.01em; text-wrap: balance;
+}
+.standfirst { color: var(--muted); max-width: 68ch; margin: 0 0 18px; }
+.baseline {
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; color: var(--muted); margin: 0 0 20px;
+}
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  padding: 3px 12px; font-size: 12px; color: var(--muted);
+  background: var(--surface);
+}
+.chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+section { margin: 0 0 56px; }
+h2 {
+  font-size: 19px; margin: 0 0 6px; font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.sec-intro { color: var(--muted); font-size: 13.5px; max-width: 78ch; margin: 0 0 14px; }
+.fig-scroll { overflow-x: auto; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }
+.fig-scroll svg { display: block; max-width: 100%; height: auto; padding: 10px; }
+figure { margin: 0; }
+figcaption {
+  padding: 10px 16px 12px; font-size: 12.5px; color: var(--muted);
+  border-top: 1px solid var(--hairline); line-height: 1.6;
+}
+pre.tree {
+  margin: 0; padding: 18px 20px; overflow-x: auto;
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12.5px; line-height: 1.62; color: var(--ink);
+}
+pre.tree .cmt { color: var(--muted); }
+footer {
+  border-top: 1px solid var(--hairline); padding-top: 18px;
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 11.5px; color: var(--muted);
+}
+/* SVG helpers */
+text { font-family: "IBM Plex Sans", "Noto Sans SC", sans-serif; }
+text.mono { font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace; }
+.bt { font-size: 12px; font-weight: 600; fill: var(--ink); }
+.bt.mono { font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace; }
+.bs { font-size: 10.5px; fill: var(--muted); }
+.bs.mono { font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace; }
+.lbl { font-size: 10px; fill: var(--muted); }
+.b-ing { fill: var(--surface); stroke: var(--c-ing); stroke-width: 1.5; }
+.b-run { fill: var(--surface); stroke: var(--c-run); stroke-width: 1.5; }
+.b-hist { fill: var(--surface); stroke: var(--c-hist); stroke-width: 1.5; }
+.b-prov { fill: var(--surface); stroke: var(--c-prov); stroke-width: 1.5; }
+.b-mod { fill: var(--surface); stroke: var(--c-mod); stroke-width: 1.5; }
+.b-ext { fill: var(--surface); stroke: var(--c-ext); stroke-width: 1.5; }
+.b-warn { stroke: var(--c-prov); fill: var(--warn-bg); stroke-width: 1.5; }
+.edge { stroke: var(--muted); stroke-width: 1.3; fill: none; }
+.edge-d { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 5 4; }
+.mk { fill: var(--muted); }
+.mk-r { fill: var(--c-prov); }
+.mk-m { fill: var(--c-mod); }
+.mk-h { fill: var(--c-hist); }
+.mk-e { fill: var(--c-ext); }
+</style>
+</head>
+<body>
+<main>
+<header class="page">
+<h1>nanobot 系统全景</h1>
+<p class="standfirst">多 agent 群聊系统：一条消息从 Telegram 进入，经事件总线驱动的轮次引擎分发给并发 agent，历史按视图压缩，全部模型流量收敛到 Provider 单点记账。七张图：代码地图、部署装配、消息全链路、事件总线、轮次状态机、压缩管线、磁盘数据全景。</p>
+<p class="baseline">生成于 2026-09-08 · 基线 feat/ui-redesign @ 0ec8f1841 · 874 passed / 31 deselected</p>
+<div class="chips">
+<span class="chip"><i style="background:var(--c-ing)"></i>接入 channels</span>
+<span class="chip"><i style="background:var(--c-run)"></i>运行时 runtime</span>
+<span class="chip"><i style="background:var(--c-hist)"></i>历史 history</span>
+<span class="chip"><i style="background:var(--c-prov)"></i>模型 providers</span>
+<span class="chip"><i style="background:var(--c-mod)"></i>事件·mods</span>
+<span class="chip"><i style="background:var(--c-ext)"></i>外部·数据·退役</span>
+</div>
+</header>
+
+<section>
+<h2>1 · 代码地图</h2>
+<p class="sec-intro">仓库顶层一棵树。颜色与全页图例一致：接入蓝、运行时青、历史琥珀、模型锈、mods 紫、其余灰。tests 874 通过是所有图的基线。</p>
+<div class="fig-scroll">
+<pre class="tree"><span class="cmt">nanobot-src/</span>
+├── nanobot/
+│   ├── <span style="color:var(--c-ing)">channels/</span>          <span class="cmt">12 渠道接入；telegram 为生产主渠道，另 11 个（discord·cli·ws…）</span>
+│   ├── <span style="color:var(--c-ext)">bus/</span>              <span class="cmt">MessageBus —— 传输层入站/出站队列（与事件总线是两条总线）</span>
+│   ├── <span style="color:var(--c-ext)">cli/</span>              <span class="cmt">commands.py gateway() —— systemd 拉起的入口，逐行装配各组件</span>
+│   ├── <span style="color:var(--c-ext)">state/</span>            <span class="cmt">container · gateway_wiring —— 进程内状态容器</span>
+│   ├── <span style="color:var(--c-ext)">session/</span>          <span class="cmt">SessionManager —— 单聊会话</span>
+│   ├── groupchat/
+│   │   ├── <span style="color:var(--c-run)">runtime/</span>      <span class="cmt">engine · run_loop · broadcast · round_lifecycle · mailbox · events</span>
+│   │   │   └── tools/    <span class="cmt">tool_loop · chatroom_tools —— 轮内执行与协作工具</span>
+│   │   ├── <span style="color:var(--c-hist)">history/</span>     <span class="cmt">context · persistence · tool_pruning · prompt_builder · raft</span>
+│   │   └── <span style="color:var(--c-ext)">display/</span>      <span class="cmt">状态面板与消息渲染</span>
+│   ├── <span style="color:var(--c-prov)">providers/</span>       <span class="cmt">litellm_provider —— cache_control 注入 + request_logs 记账单点</span>
+│   ├── <span style="color:var(--c-mod)">mods/</span>             <span class="cmt">manager + builtin×4 —— antirepeat·round_telemetry·otel_export·cost_guard</span>
+│   ├── <span style="color:var(--c-ext)">tools/</span>            <span class="cmt">9 个工具（web_search·exec·read/write_file·memory_palace…）</span>
+│   ├── <span style="color:var(--c-ext)">skills/</span>           <span class="cmt">16 个技能</span>
+│   ├── <span style="color:var(--c-ext)">cron/ · heartbeat/</span> <span class="cmt">定时与心跳服务</span>
+│   └── <span style="color:var(--c-ext)">config · security · utils · templates · i18n</span>
+├── tests/                 <span class="cmt">874 passed / 31 deselected（2026-09-08）</span>
+├── scripts/               <span class="cmt">analyze_compression_cache.py 等</span>
+├── docs/                  <span class="cmt">plan-* · compression-vs-cache-2026-09.md · 本文件</span>
+└── plan.md                <span class="cmt">活跃主计划：上下文管理与压缩优化（C0-C2 已完成）</span></pre>
+</div>
+<figure>
+<figcaption>整个仓库一棵树：groupchat/runtime 是并发轮次引擎，history 是单持久日志 + per-agent 视图，providers 是全部 LLM 流量的收敛点，mods 是唯一合法的提示词改写通道。目录色即全页图例。</figcaption>
+</figure>
+</section>
+
+<section>
+<h2>2 · 部署与装配</h2>
+<p class="sec-intro">systemd 拉起 CLI，gateway() 按行号顺序装配组件，全部状态落在 ~/.nanobot。网关跑的是开发树本身——idle 重启即部署。</p>
+<div class="fig-scroll">
+<svg viewBox="0 0 980 320" role="img" aria-label="部署与装配图：systemd 单元经 gateway() 装配函数创建运行时组件，读写 ~/.nanobot 状态目录；工作目录是到开发树的符号链接；附 gateway.log 归因陷阱警告">
+<defs>
+<marker id="m2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk"/></marker>
+<marker id="m2w" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk-e"/></marker>
+</defs>
+<rect x="20" y="50" width="180" height="64" rx="8" class="b-ext"/>
+<text x="110" y="73" text-anchor="middle" class="bt">systemd 单元</text>
+<text x="110" y="90" text-anchor="middle" class="bs mono">nanobot-gateway.service</text>
+<text x="110" y="104" text-anchor="middle" class="bs mono">python3 -m nanobot gateway</text>
+<line x1="200" y1="82" x2="246" y2="82" class="edge" marker-end="url(#m2)"/>
+<rect x="250" y="30" width="340" height="180" rx="10" class="b-run"/>
+<text x="420" y="55" text-anchor="middle" class="bt">gateway() 装配 · cli/commands.py</text>
+<text x="270" y="80" class="bs mono">:323 loguru sink → gateway.log</text>
+<text x="270" y="97" class="bs mono">:336 MessageBus()</text>
+<text x="270" y="114" class="bs mono">:338 SessionManager(workspace)</text>
+<text x="270" y="131" class="bs mono">:349 CronService</text>
+<text x="270" y="148" class="bs mono">:381 ChannelManager(config, bus)</text>
+<text x="270" y="165" class="bs mono">:385 GroupChatEngine(…)</text>
+<text x="270" y="182" class="bs mono">:392 send_outbound_fn=bus.publish_outbound</text>
+<text x="270" y="199" class="bs mono">:457 HeartbeatService</text>
+<line x1="590" y1="120" x2="636" y2="120" class="edge" marker-end="url(#m2)"/>
+<text x="613" y="112" text-anchor="middle" class="lbl">读写</text>
+<rect x="640" y="40" width="320" height="160" rx="10" class="b-hist"/>
+<text x="800" y="64" text-anchor="middle" class="bt">~/.nanobot 运行状态与数据</text>
+<text x="660" y="88" class="bs mono">gateway.log</text>
+<text x="660" y="105" class="bs mono">request_logs/*.jsonl</text>
+<text x="660" y="122" class="bs mono">collab-sessions/&lt;id&gt;/</text>
+<text x="660" y="139" class="bs mono">workspace/sessions/ + legacy</text>
+<text x="660" y="156" class="bs mono">config.json · *_settings.json</text>
+<text x="660" y="173" class="bs mono">agents/ · skills/ · memory/ …</text>
+<rect x="250" y="240" width="340" height="64" rx="8" class="b-ext"/>
+<text x="420" y="263" text-anchor="middle" class="bt">WorkingDirectory=/root/nanobot-src</text>
+<text x="420" y="281" text-anchor="middle" class="bs">symlink → /root/projects/nanobot-src · 网关跑开发树：idle 重启即部署</text>
+<path d="M110 114 V272 H246" class="edge-d" marker-end="url(#m2w)"/>
+<text x="122" y="200" class="lbl">工作目录</text>
+<rect x="640" y="240" width="320" height="64" rx="8" class="b-warn"/>
+<text x="800" y="261" text-anchor="middle" class="bt" fill="var(--warn-ink)">⚠ gateway.log 归因陷阱</text>
+<text x="800" y="278" text-anchor="middle" class="bs" fill="var(--warn-ink)">测试进程共用 loguru sink(:323) · compressed 行 ≠ 生产计数 → 看 request_logs</text>
+</svg>
+</div>
+<figure>
+<figcaption>装配顺序即依赖顺序：bus 先于渠道、引擎先于心跳。诚实注记：生产网关最后一次重启在 2026-09-08 17:36，早于 B1 事件（e7752e89b）、otel_export（316611791）、cost_guard（33f072c21）与架构重构（abf36831b 等）的合入——生产此刻仍在跑 C0+C1+C2.3 代码，这批提交待下次 idle 重启部署。</figcaption>
+</figure>
+</section>
+
+<section>
+<h2>3 · 消息全链路</h2>
+<p class="sec-intro">一条消息的两条命运：单聊直达 SessionManager，群聊进入轮次引擎；所有 LLM 流量收敛到 Provider 单点，全部落 request_logs。紫点是事件发射点（→图4）。</p>
+<div class="fig-scroll">
+<svg viewBox="0 0 1120 660" role="img" aria-label="消息全链路图：Telegram 经 ChannelManager 与 MessageBus 入站，MessageRouter 分流单聊到 SessionManager、群聊到 GroupChatEngine；引擎驱动 run_loop 与 broadcast_round 并发跑 agent 任务与 tool_loop；全部 chat 调用经 Provider 到 LLM API 并记账 request_logs；HistoryContext 维护视图并落盘 collab-sessions 与 workspace/sessions">
+<defs>
+<marker id="m3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk"/></marker>
+</defs>
+<!-- Row 1: ingress -->
+<rect x="20" y="60" width="130" height="46" rx="8" class="b-ext"/>
+<text x="85" y="80" text-anchor="middle" class="bt">Telegram</text>
+<text x="85" y="96" text-anchor="middle" class="bs">生产主渠道</text>
+<line x1="150" y1="83" x2="186" y2="83" class="edge" marker-end="url(#m3)"/>
+<text x="168" y="76" text-anchor="middle" class="lbl">消息</text>
+<rect x="190" y="60" width="150" height="46" rx="8" class="b-ing"/>
+<text x="265" y="80" text-anchor="middle" class="bt">ChannelManager</text>
+<text x="265" y="96" text-anchor="middle" class="bs">12 渠道</text>
+<line x1="340" y1="83" x2="366" y2="83" class="edge" marker-end="url(#m3)"/>
+<text x="353" y="76" text-anchor="middle" class="lbl">入站</text>
+<rect x="370" y="60" width="150" height="46" rx="8" class="b-ing"/>
+<text x="445" y="80" text-anchor="middle" class="bt">MessageBus.inbound</text>
+<text x="445" y="96" text-anchor="middle" class="bs">inbound 队列</text>
+<line x1="520" y1="83" x2="556" y2="83" class="edge" marker-end="url(#m3)"/>
+<text x="538" y="76" text-anchor="middle" class="lbl">消费</text>
+<rect x="560" y="60" width="150" height="46" rx="8" class="b-ing"/>
+<text x="635" y="80" text-anchor="middle" class="bt">MessageRouter</text>
+<text x="635" y="96" text-anchor="middle" class="bs">单聊 / 群聊分流</text>
+<line x1="710" y1="83" x2="946" y2="83" class="edge" marker-end="url(#m3)"/>
+<text x="828" y="76" text-anchor="middle" class="lbl">单聊</text>
+<rect x="950" y="60" width="150" height="46" rx="8" class="b-hist"/>
+<text x="1025" y="80" text-anchor="middle" class="bt">SessionManager</text>
+<text x="1025" y="96" text-anchor="middle" class="bs">单聊会话</text>
+<line x1="635" y1="106" x2="635" y2="166" class="edge" marker-end="url(#m3)"/>
+<text x="643" y="145" class="lbl">群聊</text>
+<!-- Row 2: engine + outbound -->
+<rect x="560" y="170" width="150" height="50" rx="8" class="b-run"/>
+<text x="635" y="191" text-anchor="middle" class="bt">GroupChatEngine</text>
+<text x="635" y="208" text-anchor="middle" class="bs">轮次引擎</text>
+<rect x="330" y="170" width="150" height="46" rx="8" class="b-ing"/>
+<text x="405" y="190" text-anchor="middle" class="bt">MessageBus.outbound</text>
+<text x="405" y="206" text-anchor="middle" class="bs">outbound 队列</text>
+<line x1="560" y1="195" x2="484" y2="195" class="edge" marker-end="url(#m3)"/>
+<path d="M405 170 V136 H265 V110" class="edge" marker-end="url(#m3)"/>
+<text x="335" y="130" text-anchor="middle" class="lbl">回信下发</text>
+<!-- Row 3: round execution -->
+<path d="M635 220 V255 H535 V286" class="edge" marker-end="url(#m3)"/>
+<rect x="480" y="290" width="110" height="44" rx="8" class="b-run"/>
+<text x="535" y="308" text-anchor="middle" class="bt">run_loop</text>
+<text x="535" y="323" text-anchor="middle" class="bs">会话主循环</text>
+<rect x="600" y="290" width="140" height="44" rx="8" class="b-run"/>
+<text x="670" y="308" text-anchor="middle" class="bt">broadcast_round</text>
+<text x="670" y="323" text-anchor="middle" class="bs">→ RoundResult</text>
+<rect x="760" y="290" width="110" height="44" rx="8" class="b-run"/>
+<text x="815" y="308" text-anchor="middle" class="bt">agent 任务 ×N</text>
+<text x="815" y="323" text-anchor="middle" class="bs">asyncio 并发</text>
+<rect x="880" y="290" width="100" height="44" rx="8" class="b-run"/>
+<text x="930" y="308" text-anchor="middle" class="bt">tool_loop</text>
+<text x="930" y="323" text-anchor="middle" class="bs">工具循环</text>
+<line x1="590" y1="312" x2="596" y2="312" class="edge" marker-end="url(#m3)"/>
+<line x1="740" y1="312" x2="756" y2="312" class="edge" marker-end="url(#m3)"/>
+<line x1="870" y1="312" x2="876" y2="312" class="edge" marker-end="url(#m3)"/>
+<!-- Row 4: provider + LLM -->
+<path d="M930 334 V375 H755 V396" class="edge" marker-end="url(#m3)"/>
+<text x="790" y="369" text-anchor="middle" class="lbl">chat 调用</text>
+<rect x="660" y="400" width="190" height="46" rx="8" class="b-prov"/>
+<text x="755" y="420" text-anchor="middle" class="bt">Provider (litellm)</text>
+<text x="755" y="436" text-anchor="middle" class="bs">cache_control · 记账</text>
+<rect x="880" y="400" width="90" height="46" rx="8" class="b-ext"/>
+<text x="925" y="420" text-anchor="middle" class="bt">LLM API</text>
+<text x="925" y="436" text-anchor="middle" class="bs">HTTPS</text>
+<line x1="850" y1="423" x2="876" y2="423" class="edge-d" marker-end="url(#m3)"/>
+<path d="M1025 106 V380 H800 V396" class="edge-d" marker-end="url(#m3)"/>
+<text x="1033" y="240" class="lbl">单聊同走</text>
+<!-- Row 5: history -->
+<path d="M610 334 V450 H560 V476" class="edge" marker-end="url(#m3)"/>
+<text x="618" y="395" class="lbl">add_message</text>
+<rect x="470" y="480" width="180" height="52" rx="8" class="b-hist"/>
+<text x="560" y="502" text-anchor="middle" class="bt">HistoryContext</text>
+<text x="560" y="519" text-anchor="middle" class="bs">单日志 + per-agent 视图</text>
+<path d="M470 506 H430 V312 H476" class="edge" marker-end="url(#m3)"/>
+<text x="423" y="415" text-anchor="end" class="lbl">view_for()</text>
+<!-- Shelf: persistence -->
+<line x1="560" y1="532" x2="560" y2="566" class="edge" marker-end="url(#m3)"/>
+<text x="568" y="555" class="lbl">save_message</text>
+<rect x="440" y="570" width="200" height="54" rx="8" class="b-hist"/>
+<text x="540" y="592" text-anchor="middle" class="bt">collab-sessions/</text>
+<text x="540" y="609" text-anchor="middle" class="bs mono">session.jsonl · chat_log.txt</text>
+<line x1="750" y1="446" x2="750" y2="566" class="edge" marker-end="url(#m3)"/>
+<text x="758" y="520" class="lbl">_log_request</text>
+<rect x="690" y="570" width="170" height="54" rx="8" class="b-prov"/>
+<text x="775" y="592" text-anchor="middle" class="bt">request_logs/</text>
+<text x="775" y="609" text-anchor="middle" class="bs mono">122 天 · 64,095 条</text>
+<line x1="1060" y1="106" x2="1060" y2="566" class="edge" marker-end="url(#m3)"/>
+<text x="1068" y="340" class="lbl">追加</text>
+<rect x="940" y="570" width="170" height="54" rx="8" class="b-hist"/>
+<text x="1025" y="592" text-anchor="middle" class="bt">workspace/sessions/</text>
+<text x="1025" y="609" text-anchor="middle" class="bs mono">{safe_key}.jsonl</text>
+<!-- emit dots -->
+<circle cx="716" cy="176" r="4" fill="var(--c-mod)"/>
+<circle cx="746" cy="296" r="4" fill="var(--c-mod)"/>
+<circle cx="986" cy="296" r="4" fill="var(--c-mod)"/>
+<circle cx="856" cy="406" r="4" fill="var(--c-mod)"/>
+<circle cx="656" cy="486" r="4" fill="var(--c-mod)"/>
+</svg>
+</div>
+<figure>
+<figcaption>紫点 = 事件发射点（→图4）：引擎发 round:*，轮内发 agent:* 与 tool:result，Provider 发 llm:request/response，HistoryContext 发 history:compressed。回信通道：engine 经 :392 send_outbound_fn = bus.publish_outbound 写出站队列（engine→outbound 一段），再由 ChannelManager 下发。单聊不进轮次引擎，但同样经 Provider 记账。</figcaption>
+</figure>
+</section>
+
+<section>
+<h2>4 · 事件总线</h2>
+<p class="sec-intro">EVENTS 注册表 18 个事件按三组流向 BroadcastEventDispatcher；四个内置 mod 订阅。tier-2 的 inject 列表是 mods 改写提示词的唯一合法通道。</p>
+<div class="fig-scroll">
+<svg viewBox="0 0 1000 460" role="img" aria-label="事件总线图：G1 用户与轮次 8 事件、G2 agent 生命周期 5 事件、G3 消息工具模型压缩 5 事件，全部汇入 BroadcastEventDispatcher 的 18 事件同步注册表，再扇出到 antirepeat、round_telemetry、otel_export、cost_guard 四个 mod 卡">
+<defs>
+<marker id="m4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk"/></marker>
+<marker id="m4m" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk-m"/></marker>
+</defs>
+<rect x="20" y="30" width="300" height="158" rx="10" class="b-mod"/>
+<text x="36" y="52" class="bt">G1 用户与轮次 · 8</text>
+<text x="36" y="70" class="bs mono">user:round_opened</text>
+<text x="36" y="85" class="bs mono">user:message_delivered</text>
+<text x="36" y="100" class="bs mono">user:message_requeued</text>
+<text x="36" y="115" class="bs mono">summary:deferred</text>
+<text x="36" y="130" class="bs mono">round:started</text>
+<text x="36" y="145" class="bs mono">round:winding_down</text>
+<text x="36" y="160" class="bs mono">round:reopened</text>
+<text x="36" y="175" class="bs mono">round:ended</text>
+<rect x="20" y="200" width="300" height="100" rx="10" class="b-mod"/>
+<text x="36" y="222" class="bt">G2 agent 生命周期 · 5</text>
+<text x="36" y="240" class="bs mono">agent:cycle_output</text>
+<text x="36" y="254" class="bs mono">agent:interrupted</text>
+<text x="36" y="268" class="bs mono">agent:waiting</text>
+<text x="36" y="282" class="bs mono">agent:reactivated ◂ tier-2</text>
+<text x="36" y="296" class="bs mono">agent:done</text>
+<rect x="20" y="316" width="300" height="102" rx="10" class="b-mod"/>
+<text x="36" y="338" class="bt">G3 消息 · 工具 · 模型 · 压缩 · 5</text>
+<text x="36" y="356" class="bs mono">message:delivered</text>
+<text x="36" y="370" class="bs mono">tool:result</text>
+<text x="36" y="384" class="bs mono">llm:request</text>
+<text x="36" y="398" class="bs mono">llm:response</text>
+<text x="36" y="412" class="bs mono">history:compressed</text>
+<path d="M320 105 H360 V180 H396" class="edge" marker-end="url(#m4)"/>
+<path d="M320 250 H360 V225 H396" class="edge" marker-end="url(#m4)"/>
+<path d="M320 367 H360 V270 H396" class="edge" marker-end="url(#m4)"/>
+<rect x="400" y="150" width="170" height="150" rx="10" class="b-mod"/>
+<text x="485" y="185" text-anchor="middle" class="bt">BroadcastEvent</text>
+<text x="485" y="202" text-anchor="middle" class="bt">Dispatcher</text>
+<text x="485" y="226" text-anchor="middle" class="bs mono">EVENTS 注册表</text>
+<text x="485" y="242" text-anchor="middle" class="bs mono">18 事件 · 同步 emit</text>
+<text x="485" y="264" text-anchor="middle" class="bs">nanobot/groupchat/</text>
+<text x="485" y="279" text-anchor="middle" class="bs">runtime/events.py</text>
+<line x1="570" y1="225" x2="601" y2="225" class="edge"/>
+<line x1="605" y1="72" x2="605" y2="324" class="edge"/>
+<line x1="605" y1="72" x2="626" y2="72" class="edge" marker-end="url(#m4m)"/>
+<line x1="605" y1="156" x2="626" y2="156" class="edge" marker-end="url(#m4m)"/>
+<line x1="605" y1="240" x2="626" y2="240" class="edge" marker-end="url(#m4m)"/>
+<line x1="605" y1="324" x2="626" y2="324" class="edge" marker-end="url(#m4m)"/>
+<rect x="630" y="40" width="350" height="64" rx="8" class="b-mod"/>
+<text x="646" y="64" class="bt">antirepeat</text>
+<text x="740" y="64" class="lbl mono">tier-2 · 默认开 · 1 handler</text>
+<text x="646" y="86" class="bs">重复发言拦截 → inject 提示</text>
+<rect x="630" y="124" width="350" height="64" rx="8" class="b-mod"/>
+<text x="646" y="148" class="bt">round_telemetry</text>
+<text x="772" y="148" class="lbl mono">tier-1 · 默认关 · 10 handlers</text>
+<text x="646" y="170" class="bs">轮次遥测</text>
+<rect x="630" y="208" width="350" height="64" rx="8" class="b-mod"/>
+<text x="646" y="232" class="bt">otel_export</text>
+<text x="740" y="232" class="lbl mono">tier-1 · 默认关 · 6 handlers</text>
+<text x="646" y="254" class="bs">OTLP span 树 workflow→agent→tool→model</text>
+<rect x="630" y="292" width="350" height="64" rx="8" class="b-mod"/>
+<text x="646" y="316" class="bt">cost_guard</text>
+<text x="740" y="316" class="lbl mono">tier-1+2 · 默认关 · 2 handlers</text>
+<text x="646" y="338" class="bs">记账 → inject 收敛提示</text>
+<text x="20" y="444" class="lbl">tier-1 observe：只读 payload　　tier-2 filter：可向 inject 追加 —— mods 改写提示词的唯一合法通道（broadcast.py:1442）</text>
+</svg>
+</div>
+<figure>
+<figcaption>注册表在 runtime/events.py:33-64，emit 为同步调用。本机 ~/.nanobot/mods.json 不存在 → 全部走 _DEFAULTS（mods/manager.py:29-32）：antirepeat 默认开，其余三 mod 默认关。agent:reactivated 是唯一 tier-2 事件；otel_export 的 gen_ai.* 属性名只存在于其 _GEN_AI 映射单点。</figcaption>
+</figure>
+</section>
+
+<section>
+<h2>5 · 轮次状态机</h2>
+<p class="sec-intro">轮内相位由 RoundLifecycle 独占：ACTIVE → WINDING_DOWN(reason) → ENDED，reopen() 给 Leader 摘要重试回流。会话级判定经 RoundResult 数据化返回 run_loop——flip_running 旧侧通道已于 2026-09-08 退役。</p>
+<div class="fig-scroll">
+<svg viewBox="0 0 1000 400" role="img" aria-label="轮次状态机图：IDLE 经启动轮次进入 ACTIVE，五类原因触发 WINDING_DOWN 后 mark_ended 进入 ENDED；reopen 虚线从 WINDING_DOWN 回到 ACTIVE；ENDED 产出 RoundResult，run_loop 读取 session_should_stop 判定下一轮、会话结束或因 pending 用户消息复活；旧的 engine._running 侧通道已切断退役">
+<defs>
+<marker id="m5" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk"/></marker>
+<marker id="m5h" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk-h"/></marker>
+</defs>
+<rect x="40" y="130" width="110" height="48" rx="8" class="b-ext"/>
+<text x="95" y="150" text-anchor="middle" class="bt">IDLE</text>
+<text x="95" y="166" text-anchor="middle" class="bs">轮外 · run_loop 待命</text>
+<line x1="150" y1="154" x2="246" y2="154" class="edge" marker-end="url(#m5)"/>
+<text x="198" y="146" text-anchor="middle" class="lbl">启动轮次</text>
+<rect x="250" y="130" width="140" height="48" rx="8" class="b-run"/>
+<text x="320" y="150" text-anchor="middle" class="bt">ACTIVE</text>
+<text x="320" y="166" text-anchor="middle" class="bs">agents 并发运行</text>
+<path d="M390 154 H445 V122 H496" class="edge" marker-end="url(#m5)"/>
+<text x="418" y="171" text-anchor="middle" class="lbl mono">mark_winding_down</text>
+<rect x="500" y="76" width="240" height="92" rx="10" class="b-run"/>
+<text x="620" y="98" text-anchor="middle" class="bt">WINDING_DOWN</text>
+<text x="620" y="118" text-anchor="middle" class="bs mono">end_discussion · leader_crash</text>
+<text x="620" y="134" text-anchor="middle" class="bs mono">global_timeout · converged</text>
+<text x="620" y="150" text-anchor="middle" class="bs mono">agents_exited</text>
+<line x1="660" y1="168" x2="660" y2="236" class="edge" marker-end="url(#m5)"/>
+<text x="670" y="205" class="lbl mono">mark_ended</text>
+<path d="M530 168 V216 H350 V182" class="edge-d" marker-end="url(#m5)"/>
+<text x="440" y="209" text-anchor="middle" class="lbl">reopen() · Leader 摘要重试</text>
+<rect x="600" y="240" width="120" height="48" rx="8" class="b-run"/>
+<text x="660" y="260" text-anchor="middle" class="bt">ENDED</text>
+<text x="660" y="276" text-anchor="middle" class="bs mono">lifecycle 终态</text>
+<rect x="770" y="228" width="210" height="96" rx="10" class="b-hist"/>
+<text x="875" y="248" text-anchor="middle" class="bt">RoundResult</text>
+<text x="875" y="266" text-anchor="middle" class="bs mono">messages: [(agent, content)]</text>
+<text x="875" y="281" text-anchor="middle" class="bs mono">session_should_stop: bool</text>
+<text x="875" y="296" text-anchor="middle" class="bs mono">True: end·crash·timeout</text>
+<text x="875" y="311" text-anchor="middle" class="bs mono">False: converged（会话继续）</text>
+<line x1="770" y1="300" x2="234" y2="300" class="edge" marker-end="url(#m5h)"/>
+<text x="500" y="293" text-anchor="middle" class="lbl">读取</text>
+<rect x="40" y="268" width="190" height="84" rx="10" class="b-ext"/>
+<text x="135" y="290" text-anchor="middle" class="bt">run_loop 判定</text>
+<text x="135" y="308" text-anchor="middle" class="bs mono">stop=False → 下一轮</text>
+<text x="135" y="324" text-anchor="middle" class="bs mono">stop=True → 会话结束</text>
+<text x="135" y="340" text-anchor="middle" class="bs mono">pending 用户消息 → 复活</text>
+<path d="M130 268 V210 H95 V182" class="edge" marker-end="url(#m5)"/>
+<text x="110" y="224" text-anchor="middle" class="lbl">停</text>
+<path d="M200 268 V202 H290 V182" class="edge" marker-end="url(#m5)"/>
+<text x="245" y="196" text-anchor="middle" class="lbl">下一轮</text>
+<rect x="250" y="330" width="240" height="52" rx="8" class="b-ext" stroke-dasharray="5 4"/>
+<text x="370" y="350" text-anchor="middle" class="bt mono">engine._running ← False</text>
+<text x="370" y="368" text-anchor="middle" class="bs">旧侧通道 · 2026-09-08 退役</text>
+<path d="M490 356 H800 V328" class="edge-d"/>
+<line x1="632" y1="348" x2="648" y2="364" stroke="var(--muted)" stroke-width="1.6"/>
+<line x1="648" y1="348" x2="632" y2="364" stroke="var(--muted)" stroke-width="1.6"/>
+</svg>
+</div>
+<figure>
+<figcaption>五类 WINDING_DOWN 原因中，end_discussion / leader_crash / global_timeout 判 stop=True（会话结束），converged / agents_exited 判 stop=False（run_loop 开下一轮）——判定不再由轮内代码翻转引擎标志，而是随 RoundResult（broadcast.py:379-391）数据化返回；虚线盒是被切断的旧 flip_running 侧通道。无 Leader 时由 15 秒静默哨兵判 converged。</figcaption>
+</figure>
+</section>
+
+<section>
+<h2>6 · 压缩管线</h2>
+<p class="sec-intro">三条减载路线：轮末 HistoryContext 摘要压缩（主链，上两条轨道），轮内 tool_loop 确定性剪枝与 broadcast 尾部摘要（底部，与主链互不干扰）。</p>
+<div class="fig-scroll">
+<svg viewBox="0 0 1040 505" role="img" aria-label="压缩管线图：上轨 add_message 写持久日志并落盘，分支进 per-agent 有界视图再经 view_for 投影成 prompt；轮末轨道 len(view) 超过阈值触发，head 与 tail 保护后中段交 LLM 摘要（同批去重、失败保留中段），视图重写为 head 加摘要加 tail 并发出 history:compressed 事件；底部轮内两条并行路线：tool_loop 确定性剪枝与 broadcast 尾部摘要，缓存发散点两路线相同">
+<defs>
+<marker id="m6" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk"/></marker>
+</defs>
+<rect x="20" y="44" width="170" height="52" rx="8" class="b-hist"/>
+<text x="105" y="66" text-anchor="middle" class="bt mono">add_message</text>
+<text x="105" y="82" text-anchor="middle" class="bs mono">(sender, content, targets)</text>
+<line x1="190" y1="70" x2="236" y2="70" class="edge" marker-end="url(#m6)"/>
+<rect x="240" y="44" width="210" height="52" rx="8" class="b-hist"/>
+<text x="345" y="66" text-anchor="middle" class="bt mono">持久日志 self.messages</text>
+<text x="345" y="82" text-anchor="middle" class="bs">两步裁剪（条数 / 字符）</text>
+<line x1="450" y1="70" x2="496" y2="70" class="edge" marker-end="url(#m6)"/>
+<rect x="500" y="44" width="220" height="52" rx="8" class="b-hist"/>
+<text x="610" y="66" text-anchor="middle" class="bt mono">save_message 落盘</text>
+<text x="610" y="82" text-anchor="middle" class="bs mono">session.jsonl 逐条追加</text>
+<path d="M105 96 V136" class="edge" marker-end="url(#m6)"/>
+<rect x="20" y="140" width="210" height="52" rx="8" class="b-hist"/>
+<text x="125" y="162" text-anchor="middle" class="bt mono">_views（per-agent）</text>
+<text x="125" y="178" text-anchor="middle" class="bs">有界（C1.1 随日志裁剪）</text>
+<line x1="230" y1="166" x2="236" y2="166" class="edge" marker-end="url(#m6)"/>
+<rect x="240" y="140" width="210" height="52" rx="8" class="b-hist"/>
+<text x="345" y="162" text-anchor="middle" class="bt mono">view_for(name)</text>
+<text x="345" y="178" text-anchor="middle" class="bs">投影 / 物化副本 → prompt</text>
+<line x1="20" y1="204" x2="1020" y2="204" class="edge-d"/>
+<text x="1020" y="199" text-anchor="end" class="lbl">轮末压缩（HistoryContext 路线）↓</text>
+<path d="M105 192 V210" class="edge-d" marker-end="url(#m6)"/>
+<text x="112" y="205" class="lbl mono">len(view)</text>
+<rect x="20" y="214" width="200" height="52" rx="8" class="b-hist"/>
+<text x="120" y="236" text-anchor="middle" class="bt">轮末触发</text>
+<text x="120" y="252" text-anchor="middle" class="bs mono">run_loop 每轮末</text>
+<line x1="220" y1="240" x2="236" y2="240" class="edge" marker-end="url(#m6)"/>
+<rect x="240" y="214" width="220" height="52" rx="8" class="b-hist"/>
+<text x="350" y="236" text-anchor="middle" class="bt">阈值判定</text>
+<text x="350" y="252" text-anchor="middle" class="bs mono">len(view) ≥ max×ratio</text>
+<line x1="460" y1="240" x2="476" y2="240" class="edge" marker-end="url(#m6)"/>
+<rect x="480" y="214" width="210" height="52" rx="8" class="b-hist"/>
+<text x="585" y="236" text-anchor="middle" class="bt">head / tail 保护</text>
+<text x="585" y="252" text-anchor="middle" class="bs mono">首条+用户消息 · keep_recent=20</text>
+<line x1="690" y1="240" x2="706" y2="240" class="edge" marker-end="url(#m6)"/>
+<rect x="710" y="214" width="310" height="64" rx="8" class="b-hist"/>
+<text x="865" y="236" text-anchor="middle" class="bt">中段 → LLM 摘要</text>
+<text x="865" y="254" text-anchor="middle" class="bs mono">age_tool_log 老化标记</text>
+<text x="865" y="269" text-anchor="middle" class="bs mono">≤600 token（本机 2000）</text>
+<path d="M900 278 V332" class="edge" marker-end="url(#m6)"/>
+<rect x="760" y="336" width="260" height="76" rx="8" class="b-hist"/>
+<text x="890" y="356" text-anchor="middle" class="bt">摘要 LLM 调用</text>
+<text x="890" y="374" text-anchor="middle" class="bs mono">同批共享去重 (C1.2) · fail-open</text>
+<text x="890" y="390" text-anchor="middle" class="bs mono">mode=history_compress</text>
+<text x="890" y="406" text-anchor="middle" class="bs mono">失败 → 保留中段（不丢）</text>
+<line x1="760" y1="374" x2="724" y2="374" class="edge" marker-end="url(#m6)"/>
+<rect x="500" y="336" width="220" height="76" rx="8" class="b-hist"/>
+<text x="610" y="356" text-anchor="middle" class="bt">视图重建</text>
+<text x="610" y="374" text-anchor="middle" class="bs mono">view = head + 摘要 + tail</text>
+<text x="610" y="390" text-anchor="middle" class="bs mono">重写点 = 第一个非保护消息</text>
+<line x1="500" y1="374" x2="464" y2="374" class="edge" marker-end="url(#m6)"/>
+<rect x="260" y="336" width="200" height="76" rx="8" class="b-hist"/>
+<text x="360" y="356" text-anchor="middle" class="bt mono">emit history:compressed</text>
+<text x="360" y="374" text-anchor="middle" class="bs mono">dropped · tokens · cost</text>
+<text x="360" y="390" text-anchor="middle" class="bs mono">triggered_by: round_end</text>
+<line x1="20" y1="424" x2="1020" y2="424" class="edge-d"/>
+<text x="1020" y="419" text-anchor="end" class="lbl">轮内减载（与上方互不干扰）↓</text>
+<rect x="20" y="440" width="340" height="48" rx="8" class="b-ext" stroke-dasharray="5 4"/>
+<text x="190" y="460" text-anchor="middle" class="bt">tool_loop 确定性剪枝</text>
+<text x="190" y="476" text-anchor="middle" class="bs mono">软阈值 0.3 · 零 LLM · 丢最旧非保护消息</text>
+<rect x="390" y="440" width="410" height="48" rx="8" class="b-ext" stroke-dasharray="5 4"/>
+<text x="595" y="460" text-anchor="middle" class="bt">broadcast 尾部摘要</text>
+<text x="595" y="476" text-anchor="middle" class="bs mono">mode=tail_summarize · 追加进最后一条 system 消息 · 护前缀缓存</text>
+<text x="830" y="460" class="lbl">缓存发散点两路线相同</text>
+<text x="830" y="475" class="lbl">（C2 实证：第一个非保护消息）</text>
+</svg>
+</div>
+<figure>
+<figcaption>本机 regime：阈值 30×0.7 = 21 条触发、尾保护 20 条 → 可压中段 ≈0-1 条，当前生产压缩近乎 no-op（C2 §6.4，方向留用户决策）；仓库默认 200/0.8/20/600。召回对照（C2.4）：摘要路线 (2+min(k,8))/10 随保留量单调上升，确定性截断恒 0.2，k=0 时两者相等——压缩质量完全取决于摘要保留了多少事实。</figcaption>
+</figure>
+</section>
+
+<section>
+<h2>7 · 磁盘数据全景（ER）</h2>
+<p class="sec-intro">写者 → 实体 → 文件三层对照：左列进程内组件，中列 ~/.nanobot 下的可变数据实体，右列配置与运行资产。一个写者对一个实体，箭头即真实调用点。</p>
+<div class="fig-scroll">
+<svg viewBox="0 0 1060 620" role="img" aria-label="磁盘数据全景实体关系图：GroupChatEngine 写引擎状态，HistoryContext 经 save_message 逐条追加 collab-sessions，SessionManager 追加 workspace/sessions，Provider 每次调用落 request_logs；右侧为配置群（用户手编、虚线）、agent 资产与 gateway.log；ModsManager 只读 mods.json 无写出">
+<defs>
+<marker id="m7" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="mk"/></marker>
+</defs>
+<rect x="30" y="70" width="210" height="46" rx="8" class="b-run"/>
+<text x="135" y="90" text-anchor="middle" class="bt">GroupChatEngine</text>
+<text x="135" y="106" text-anchor="middle" class="bs">runtime 轮次引擎</text>
+<rect x="30" y="170" width="210" height="46" rx="8" class="b-hist"/>
+<text x="135" y="190" text-anchor="middle" class="bt">HistoryContext</text>
+<text x="135" y="206" text-anchor="middle" class="bs">history 视图 / 压缩</text>
+<rect x="30" y="270" width="210" height="46" rx="8" class="b-hist"/>
+<text x="135" y="290" text-anchor="middle" class="bt">SessionManager</text>
+<text x="135" y="306" text-anchor="middle" class="bs">单聊会话</text>
+<rect x="30" y="370" width="210" height="46" rx="8" class="b-prov"/>
+<text x="135" y="390" text-anchor="middle" class="bt">Provider (litellm)</text>
+<text x="135" y="406" text-anchor="middle" class="bs">模型调用单点</text>
+<rect x="30" y="470" width="210" height="46" rx="8" class="b-ext"/>
+<text x="135" y="490" text-anchor="middle" class="bt">用户</text>
+<text x="135" y="506" text-anchor="middle" class="bs">运维 / 手编配置</text>
+<rect x="30" y="560" width="210" height="46" rx="8" class="b-mod"/>
+<text x="135" y="580" text-anchor="middle" class="bt">ModsManager</text>
+<text x="135" y="596" text-anchor="middle" class="bs">读 mods.json（缺省→默认）· 零写入</text>
+<rect x="400" y="40" width="230" height="90" rx="10" class="b-run"/>
+<text x="515" y="62" text-anchor="middle" class="bt">引擎状态 runtime/</text>
+<text x="515" y="82" text-anchor="middle" class="bs mono">active_agents.json · leader.txt</text>
+<text x="515" y="98" text-anchor="middle" class="bs mono">groups.json · chat_mode.txt</text>
+<rect x="400" y="150" width="230" height="100" rx="10" class="b-hist"/>
+<text x="515" y="172" text-anchor="middle" class="bt">collab-sessions/&lt;id&gt;/</text>
+<text x="515" y="192" text-anchor="middle" class="bs mono">session.jsonl 逐条追加</text>
+<text x="515" y="208" text-anchor="middle" class="bs mono">chat_log.txt · 面板快照</text>
+<text x="515" y="224" text-anchor="middle" class="bs">视图/压缩态不持久化（W4）</text>
+<rect x="400" y="270" width="230" height="90" rx="10" class="b-hist"/>
+<text x="515" y="292" text-anchor="middle" class="bt">workspace/sessions/</text>
+<text x="515" y="312" text-anchor="middle" class="bs mono">{safe_key}.jsonl 追加</text>
+<text x="515" y="328" text-anchor="middle" class="bs mono">legacy ~/.nanobot/sessions</text>
+<rect x="400" y="380" width="230" height="130" rx="10" class="b-prov"/>
+<text x="515" y="404" text-anchor="middle" class="bt">request_logs/</text>
+<text x="515" y="424" text-anchor="middle" class="bs mono">YYYY-MM-DD.jsonl 逐调用一行</text>
+<text x="515" y="440" text-anchor="middle" class="bs mono">ts·model·agent·mode·session</text>
+<text x="515" y="456" text-anchor="middle" class="bs mono">usage: prompt/completion/total</text>
+<text x="515" y="472" text-anchor="middle" class="bs mono">cache_tokens · cost（自 C0）</text>
+<text x="515" y="490" text-anchor="middle" class="bs mono">122 天 · 64,095 条</text>
+<rect x="720" y="40" width="220" height="180" rx="10" class="b-ext"/>
+<text x="830" y="62" text-anchor="middle" class="bt">配置群（启动时只读）</text>
+<text x="830" y="84" class="bs mono">config.json</text>
+<text x="830" y="100" class="bs mono">groupchat_settings.json</text>
+<text x="830" y="116" class="bs mono">history_settings.json</text>
+<text x="830" y="132" class="bs mono">mods.json</text>
+<text x="830" y="148" class="bs mono">telegram_settings.json</text>
+<text x="830" y="164" class="bs mono">…</text>
+<text x="830" y="186" class="bs">手编后需重启生效</text>
+<rect x="720" y="250" width="220" height="180" rx="10" class="b-ext"/>
+<text x="830" y="272" text-anchor="middle" class="bt">agent 资产（跨轮留存）</text>
+<text x="830" y="294" class="bs mono">agents/ · skills/×16</text>
+<text x="830" y="310" class="bs mono">memory/ · memory_rag/</text>
+<text x="830" y="326" class="bs mono">mempalace/ + palace/</text>
+<text x="830" y="342" class="bs mono">tool_results/ · media/</text>
+<text x="830" y="358" class="bs mono">inbox/ · cron/</text>
+<text x="830" y="382" class="bs">由工具调用方分散写入</text>
+<rect x="720" y="460" width="220" height="80" rx="10" class="b-ext"/>
+<text x="830" y="484" text-anchor="middle" class="bt">日志 gateway.log</text>
+<text x="830" y="504" text-anchor="middle" class="bs">⚠ 测试进程共用 sink(:323)</text>
+<text x="830" y="522" text-anchor="middle" class="bs">compressed 行 ≠ 生产计数</text>
+<line x1="240" y1="93" x2="396" y2="93" class="edge" marker-end="url(#m7)"/>
+<text x="318" y="86" text-anchor="middle" class="lbl">写</text>
+<line x1="240" y1="193" x2="396" y2="193" class="edge" marker-end="url(#m7)"/>
+<text x="318" y="186" text-anchor="middle" class="lbl mono">save_message 逐条</text>
+<line x1="240" y1="293" x2="396" y2="293" class="edge" marker-end="url(#m7)"/>
+<text x="318" y="286" text-anchor="middle" class="lbl">追加</text>
+<line x1="240" y1="393" x2="396" y2="393" class="edge" marker-end="url(#m7)"/>
+<text x="318" y="386" text-anchor="middle" class="lbl mono">_log_request 每次调用</text>
+<path d="M240 493 H300 V530 H660 V130 H716" class="edge-d" marker-end="url(#m7)"/>
+<text x="300" y="523" class="lbl">手编</text>
+</svg>
+</div>
+<figure>
+<figcaption>会话数据写者各司其职：引擎写运行状态，HistoryContext 经 save_message 逐条追加 collab-sessions，SessionManager 写单聊 jsonl，Provider 每次调用落一行 request_logs（usage 含 cache_tokens 与 cost，自 C0 起）。视图与压缩态不持久化（W4，重启后按 targets 重新投影）；ModsManager 只读 mods.json——文件不存在即用 _DEFAULTS（manager.py:29-32），故无写出箭头。agent 资产由工具调用方分散写入，不画单一箭头。</figcaption>
+</figure>
+</section>
+
+<footer>生成自 feat/ui-redesign @ 0ec8f1841 · 数据截至 2026-09-08 · 874 passed / 31 deselected · 本文件未入库（docs/architecture-atlas.html）</footer>
+</main>
+</body>
+</html>

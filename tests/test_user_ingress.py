@@ -16,6 +16,7 @@ import pytest
 
 from nanobot.groupchat.runtime.mailbox import ConversationPool, MailboxHub
 from nanobot.groupchat.runtime.round_lifecycle import RoundLifecycle
+from nanobot.groupchat.runtime.tools.chatroom_tools import ChatroomSendTool
 from nanobot.groupchat.runtime.user_ingress import (
     SUMMARY_SENTINEL,
     IngressAction,
@@ -56,6 +57,14 @@ def _ingress(agents=("Kirk", "Harper"), *, with_pool=True):
 
 
 class TestMidRoundInterjection:
+    async def test_interjection_does_not_add_a_phantom_broadcast_recipient(self):
+        ingress, _engine, mailbox, _lifecycle, pool = _ingress()
+        await ingress.handle_round_message("question")
+        tool = ChatroomSendTool(mailbox=mailbox, agent_name="Kirk", pool=pool)
+        assert "1 delivered" in await tool.execute(to="All", message="reply")
+        assert pool.release_unread("Harper") == 2
+        assert pool.agent_available("Kirk") == 2
+
     async def test_active_round_delivery(self):
         """REGRESSION: the phantom-method crash scenario — message during a
         live round must be delivered, not raise."""
@@ -126,6 +135,64 @@ class TestMidRoundInterjection:
 
 
 class TestWindingDownRequeue:
+    async def test_teardown_during_reservation_hands_off_without_charging(self):
+        ingress, engine, mailbox, lifecycle, pool = _ingress()
+        reserve = pool.allocate_user
+
+        async def finish_round(recipients):
+            charged = await reserve(recipients)
+            lifecycle.mark_winding_down("converged")
+            return charged
+
+        pool.allocate_user = finish_round
+        assert await ingress.handle_round_message("late") is IngressAction.REQUEUED
+        assert engine._input_queue.get_nowait() == "late"
+        assert not mailbox.history and not engine.history
+        assert pool.available == pool.capacity
+
+    async def test_handoff_preserves_fifo_even_for_identical_messages(self):
+        ingress, engine, mailbox, lifecycle, _pool = _ingress()
+        lifecycle.mark_winding_down("converged")
+        messages = ["first", "second", "first"]
+        for message in messages:
+            engine._input_queue.put_nowait(message)
+        await ingress.handle_round_message(engine._input_queue.get_nowait())
+        assert [engine._input_queue.get_nowait() for _ in messages] == messages
+        assert engine._input_queue.empty()
+        assert not mailbox.history
+
+    async def test_cancel_before_commit_returns_head_once(self):
+        ingress, engine, mailbox, _lifecycle, pool = _ingress()
+        blocked = asyncio.Event()
+
+        async def reserve(recipients):
+            blocked.set()
+            await asyncio.Event().wait()
+
+        pool.allocate_user = reserve
+        delivery = asyncio.create_task(ingress.handle_round_message("first"))
+        await asyncio.wait_for(blocked.wait(), 1)
+        engine._input_queue.put_nowait("second")
+        delivery.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await delivery
+        assert not mailbox.history and not engine.history
+        assert engine._input_queue.get_nowait() == "first"
+        assert engine._input_queue.get_nowait() == "second"
+        assert engine._input_queue.empty()
+
+    async def test_notice_failure_does_not_retry_handoff(self):
+        ingress, engine, _mailbox, lifecycle, _pool = _ingress()
+        lifecycle.mark_winding_down("global_timeout")
+
+        async def unavailable(text):
+            raise RuntimeError("channel offline")
+
+        engine._send = unavailable
+        assert await ingress.handle_round_message("queued") is IngressAction.REQUEUED
+        assert engine._input_queue.get_nowait() == "queued"
+        assert engine._input_queue.empty()
+
     async def test_requeues_and_parks(self):
         ingress, engine, _mb, lc, _pool = _ingress()
         lc.mark_winding_down("leader_end_discussion")

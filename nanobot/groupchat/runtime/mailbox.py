@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time as _time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,28 +53,36 @@ class ConversationPool:
         agents: list[str] | None = None,
         per_agent_capacity: dict[str, int] | None = None,
     ) -> None:
-        self._agents = agents or []
-        # Per-agent capacity: explicit dict wins, else uniform from capacity
-        if per_agent_capacity:
-            self._per_cap = dict(per_agent_capacity)
-        else:
-            uniform = capacity if capacity > 0 else max(len(self._agents) * 3, 1)
-            self._per_cap = {a: uniform for a in self._agents}
-        # Per-agent semaphores and available counters
-        self._sems: dict[str, asyncio.Semaphore] = {
-            a: asyncio.Semaphore(self._per_cap[a]) for a in self._agents
-        }
-        self._available: dict[str, int] = {
-            a: self._per_cap[a] for a in self._agents
-        }
-        # Track pending replies: {recipient: [sender1, sender2, ...]}
-        self._pending: dict[str, list[str]] = {a: [] for a in self._agents}
-        # Outstanding user-allocated slots per agent (taken from the agent's
-        # OWN pool; must be returned to the same agent when it waits/replies).
-        self._user_alloc: dict[str, int] = {a: 0 for a in self._agents}
+        self._per_cap: dict[str, int] = {}
+        self._sems: dict[str, asyncio.Semaphore] = {}
+        self._available: dict[str, int] = {}
+        self._pending: dict[str, list[str]] = {}
+        self._user_alloc: dict[str, int] = {}
+        uniform = capacity if capacity > 0 else max(len(agents or []) * 3, 1)
+        for name in agents or []:
+            self.add_agent(name, per_agent_capacity[name] if per_agent_capacity else uniform)
         # User priority: when cleared, agents are blocked from allocating
         self._user_priority = asyncio.Event()
         self._user_priority.set()
+
+    def add_agent(self, name: str, capacity: int) -> None:
+        """Create a member's ledger once, never refill it on a duplicate join."""
+        if name in self._sems:
+            return
+        self._sems[name] = asyncio.Semaphore(capacity)
+        self._per_cap[name] = self._available[name] = capacity
+        self._pending[name] = []
+        self._user_alloc[name] = 0
+
+    async def _reserve(self, name: str, timeout: float, rollback: ExitStack) -> None:
+        async with asyncio.timeout(timeout):
+            await self._sems[name].acquire()
+        self._available[name] -= 1
+        rollback.callback(self._refund, name)
+
+    def _refund(self, name: str) -> None:
+        self._sems[name].release()
+        self._available[name] += 1
 
     async def allocate(self, sender: str, recipients: list[str]) -> bool:
         """Allocate slots from sender's pool. Blocks if sender's pool exhausted.
@@ -113,42 +122,20 @@ class ConversationPool:
                 sender, n, avail,
             )
 
-        acquired = 0
-        try:
-            for _ in range(n):
-                await asyncio.wait_for(
-                    sem.acquire(), timeout=self.ALLOCATE_TIMEOUT,
-                )
-                acquired += 1
-                self._available[sender] -= 1
-
-                # Re-check: user priority may have been set while waiting
-                if not self._user_priority.is_set():
-                    for _ in range(acquired):
-                        sem.release()
-                        self._available[sender] += 1
-                    logger.info(
-                        "ConversationPool: {} interrupted — user priority",
-                        sender,
-                    )
+        with ExitStack() as rollback:
+            for recipient in recipients[:n]:
+                if recipient not in self._pending:
                     return False
-        except asyncio.TimeoutError:
-            for _ in range(acquired):
-                sem.release()
-                self._available[sender] += 1
-            logger.warning(
-                "ConversationPool: {} failed to allocate {} slots "
-                "(acquired {}, pool full)",
-                sender, n, acquired,
-            )
-            return False
-
-        # Record pending replies for the CHARGED recipients only — pending
-        # markers must stay 1:1 with acquired slots, or release_unread would
-        # over-refund the sender's pool when uncharged recipients wait.
-        for r in recipients[:n]:
-            if r in self._pending:
-                self._pending[r].append(sender)
+                try:
+                    await self._reserve(sender, self.ALLOCATE_TIMEOUT, rollback)
+                except TimeoutError:
+                    logger.warning("ConversationPool: {} timed out reserving {} slots", sender, n)
+                    return False
+                if not self._user_priority.is_set():
+                    return False
+            for recipient in recipients[:n]:
+                self._pending[recipient].append(sender)
+            rollback.pop_all()
 
         logger.debug(
             "ConversationPool: {} → {} ({} slots from sender, {} available)",
@@ -156,42 +143,32 @@ class ConversationPool:
         )
         return True
 
-    async def allocate_user(self, recipients: list[str]) -> None:
+    async def allocate_user(self, recipients: list[str]) -> list[str]:
         """Force-allocate 1 slot from each recipient's pool for a user message.
 
         User messages consume from every recipient's pool so that agents
         can't bypass limits by only receiving user messages.
-        _user_priority blocks agents during delivery.
+        Return only the names actually charged, for pre-delivery rollback.
         """
         self._user_priority.clear()
-        n = len(recipients)
-        logger.info("ConversationPool: user force-allocate {} slots (per-agent)", n)
-
-        for r in recipients:
-            if r in self._pending:
-                self._pending[r].append("User")
-            # Deduct 1 slot from each recipient's pool
-            sem = self._sems.get(r)
-            if sem:
-                try:
-                    await asyncio.wait_for(sem.acquire(), timeout=0.01)
-                except (asyncio.TimeoutError, Exception):
-                    # No slot available — skip decrement to avoid negative
-                    # _available (the "-4/30" thread-bar display bug).
-                    # Also remove the "User" marker so it isn't later released
-                    # as if it had actually been allocated.
-                    if self._pending.get(r):
-                        self._pending[r] = [s for s in self._pending[r] if s != "User"]
-                    continue
-            self._available[r] = self._available.get(r, 0) - 1
-            # Slot came from r's OWN pool — register it so it can be returned.
-            self._user_alloc[r] = self._user_alloc.get(r, 0) + 1
-
-        self._user_priority.set()
-        logger.info(
-            "ConversationPool: user allocated 1 slot each from {} recipients, priority OFF",
-            n,
-        )
+        charged = []
+        try:
+            with ExitStack() as rollback:
+                for name in recipients:
+                    if name not in self._sems:
+                        continue
+                    try:
+                        await self._reserve(name, 0.01, rollback)
+                    except TimeoutError:
+                        continue
+                    charged.append(name)
+                for name in charged:
+                    self._pending[name].append("User")
+                    self._user_alloc[name] += 1
+                rollback.pop_all()
+            return charged
+        finally:
+            self._user_priority.set()
 
     def release_unread(self, agent_name: str) -> int:
         """Release slots back to each pending sender's pool.
@@ -301,7 +278,7 @@ class ConversationPool:
     def status(self) -> str:
         """Per-agent pool breakdown: 'Kirk ▰▰▱▱▱ 2/5 · Harper ▰▱▱ 1/3'."""
         parts = []
-        for a in self._agents:
+        for a in self._per_cap:
             u = self.agent_used(a)
             c = self.agent_capacity(a)
             filled = "▰" * u
@@ -344,6 +321,7 @@ class MailboxHub:
         # Track which agents are currently waiting
         self._waiting: set[str] = set()
         self._all_waiting = asyncio.Event()
+        self._activity = asyncio.Event()
         # Leader info + listener restrictions
         self._leader_name: str = ""
         self._listener_restrictions: dict[str, str] = {}
@@ -408,18 +386,21 @@ class MailboxHub:
             self._queues[agent_name] = asyncio.Queue()
             logger.debug("Mailbox created for {}", agent_name)
 
+    def activate(self, agent_name: str) -> None:
+        """Include a newly launched member in the live waiting set."""
+        self.create(agent_name)
+        self._active_agents.add(agent_name)
+        self._activity.set()
+
     def start_round(self, active_agents: list[str] | None = None) -> None:
         """Start a new round — reset all queues and history."""
-        for q in self._queues.values():
-            while not q.empty():
-                try:
-                    q.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
+        names = self.agent_names if active_agents is None else active_agents
+        self._queues = {name: asyncio.Queue() for name in names}
         self._history.clear()
         self._waiting.clear()
         self._all_waiting.clear()
-        self._active_agents = set(active_agents) if active_agents else set(self._queues.keys())
+        self._active_agents = set(names)
+        self._activity.set()
         self._expected_replies.clear()
         self._global_start = _time.time()
         self._next_msg_id = 0
@@ -446,11 +427,13 @@ class MailboxHub:
     def mark_busy(self, agent_name: str) -> None:
         """Mark an agent as busy inside tool_loop (interrupt-eligible)."""
         self._busy_agents.add(agent_name)
+        self._activity.set()
         logger.debug("MailboxHub: {} is now busy", agent_name)
 
     def mark_idle(self, agent_name: str) -> None:
         """Mark an agent as no longer inside tool_loop."""
         self._busy_agents.discard(agent_name)
+        self._activity.set()
         logger.debug("MailboxHub: {} is now idle", agent_name)
 
     def set_ranks(self, ranks: dict[str, str], leader: str = "") -> None:
@@ -583,6 +566,7 @@ class MailboxHub:
         )
         self._next_msg_id += 1
         self._history.append(msg)
+        self._activity.set()
 
         delivered = 0
         if "All" in targets or "all" in targets:
@@ -697,6 +681,7 @@ class MailboxHub:
 
         # Register as waiting (only if no message was immediately available)
         self._waiting.add(agent_name)
+        self._activity.set()
         if self._waiting >= self._active_agents and len(self._active_agents) > 0:
             logger.info("MailboxHub: all {} agents waiting — nudging random agent",
                         len(self._active_agents))
@@ -764,6 +749,7 @@ class MailboxHub:
                     continue
         finally:
             self._waiting.discard(agent_name)
+            self._activity.set()
             # Clean up expected-reply entry for this agent
             self._expected_replies.pop(agent_name, None)
 
@@ -800,8 +786,30 @@ class MailboxHub:
 
     @property
     def all_waiting_event(self) -> asyncio.Event:
-        """Event that fires when all active agents are simultaneously waiting."""
+        """Latched indication that everyone waited at least once this round."""
         return self._all_waiting
+
+    def _is_quiet(self) -> bool:
+        return (
+            bool(self._active_agents)
+            and self._active_agents <= self._waiting
+            and self._active_agents.isdisjoint(self._busy_agents)
+            and all(self._queues[name].empty() for name in self._active_agents)
+        )
+
+    async def wait_for_quiet(self, seconds: float) -> None:
+        """Wait for uninterrupted inactivity, including changes without new messages."""
+        while True:
+            self._activity.clear()
+            if not self._is_quiet():
+                await self._activity.wait()
+                continue
+            try:
+                async with asyncio.timeout(seconds):
+                    await self._activity.wait()
+            except TimeoutError:
+                if not self._activity.is_set() and self._is_quiet():
+                    return
 
     def _get_busy_expected_repliers(self, agent_name: str) -> set[str]:
         """Return the set of agents that are expected to reply to agent_name
@@ -867,6 +875,7 @@ class MailboxHub:
         q = self._queues.get(chosen)
         if q is not None:
             q.put_nowait(nudge)
+            self._activity.set()
             logger.info(
                 "MailboxHub: nudged {} to break {} deadlock", chosen, reason,
             )
@@ -890,12 +899,14 @@ class MailboxHub:
             targets=[agent_name],
         )
         q.put_nowait(nudge)
+        self._activity.set()
         logger.info("MailboxHub: nudged {} ({})", agent_name, reason)
 
     def mark_agent_done(self, agent_name: str) -> None:
         """Mark an agent as finished (no longer active)."""
         self._active_agents.discard(agent_name)
         self._waiting.discard(agent_name)
+        self._activity.set()
         # Remove this agent from all expected-reply sets so waiters don't
         # extend their deadline for a finished agent.
         for repliers in self._expected_replies.values():

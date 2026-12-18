@@ -173,3 +173,24 @@ async def test_stop_while_waiting_for_input_exits_without_a_round(monkeypatch):
 
     await asyncio.wait_for(task, timeout=3)  # inner poll cadence is 1.0s
     assert engine._running is False
+
+
+@pytest.mark.asyncio
+async def test_summary_commands_do_not_consume_round_ids(monkeypatch):
+    engine = _FakeEngine(["Alpha", "Beta"])
+    engine._task = asyncio.current_task()
+    for message in ("__SUMMARY__", "first", "__SUMMARY__", "second"):
+        engine._input_queue.put_nowait(message)
+    rounds = []
+
+    async def summary(engine):
+        return None
+
+    async def record_round(agents, engine, mailbox, global_timeout):
+        rounds.append(engine._round)
+        return RoundResult(messages=[], session_should_stop=len(rounds) == 2)
+
+    monkeypatch.setattr("nanobot.groupchat.runtime.run_loop.generate_summary", summary)
+    monkeypatch.setattr("nanobot.groupchat.runtime.run_loop.broadcast_round", record_round)
+    await asyncio.wait_for(run_loop(engine), 1)
+    assert rounds == [1, 2]

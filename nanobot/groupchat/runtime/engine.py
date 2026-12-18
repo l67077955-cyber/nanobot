@@ -306,6 +306,7 @@ class GroupChatEngine:
             state=self._state,
             provider=self.provider,
         )
+        self.history.set_active_agents(self._active_agents)
         # Runtime state (ephemeral, not persisted)
         self._task: asyncio.Task | None = None
         # Session-level lifecycle flag (round-level writes retired — plan
@@ -647,7 +648,7 @@ class GroupChatEngine:
 
         # Set agents directly (no add/remove to avoid loop race)
         valid = [a for a in target if self._resolve_agent_name(a)]
-        self._active_agents = valid
+        self._active_agents[:] = valid
         self._state.save_active(self._active_agents)
 
         # Start group loop if 2+ agents

@@ -73,6 +73,33 @@ class TestEngineConstruction:
 
 
 class TestEngineMembership:
+    @pytest.mark.asyncio
+    async def test_returning_member_resumes_view_without_absent_messages(self, engine):
+        for name in ("Alpha", "Beta", "Gamma"):
+            engine.add_agent(name)
+        engine._add_message("用户", "initial")
+        await engine._maybe_compress_history()
+        engine.remove_agent("Beta")
+        engine._add_message("用户", "absent")
+        await engine._maybe_compress_history()
+        engine.add_agent("Beta")
+        engine._add_message("用户", "back")
+        assert [item["content"] for item in engine.history.view_for("Beta")] == ["initial", "back"]
+        assert [item["content"] for item in engine.history.view_for_raw("Beta")] == [
+            "initial", "absent", "back",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_first_join_keeps_visible_context_without_private_messages(self, engine):
+        engine.add_agent("Alpha")
+        engine.add_agent("Gamma")
+        engine._add_message("用户", "topic")
+        engine._add_message("Alpha", "private", targets=["Gamma"])
+        await engine._maybe_compress_history()
+        engine.add_agent("Beta")
+        engine._add_message("用户", "next")
+        assert [item["content"] for item in engine.history.view_for("Beta")] == ["topic", "next"]
+
     def test_add_first_agent_no_loop(self, engine):
         r = engine.add_agent("Alpha")
         assert "✅" in r

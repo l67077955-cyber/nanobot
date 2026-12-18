@@ -41,6 +41,24 @@ class TestPoolBasicAccounting:
 
 class TestPoolAllocate:
     @pytest.mark.asyncio
+    async def test_cancel_partial_reservation_refunds_only_uncommitted_slots(self):
+        pool = _pool(capacity=2)
+        assert await pool.allocate("Alpha", ["Beta"])
+        pending = asyncio.create_task(pool.allocate("Alpha", ["Beta", "Gamma"]))
+        async with asyncio.timeout(1):
+            while pool.agent_available("Alpha"):
+                await asyncio.sleep(0)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert pool.agent_available("Alpha") == 1
+        assert pool.release_unread("Beta") == 1
+        assert pool.release_unread("Gamma") == 0
+        assert pool.agent_available("Alpha") == 2
+        async with asyncio.timeout(1):
+            assert await pool.allocate("Alpha", ["Beta", "Gamma"])
+
+    @pytest.mark.asyncio
     async def test_allocate_consumes_sender_slots(self):
         p = _pool()
         ok = await p.allocate("Alpha", ["Beta", "Gamma"])
@@ -116,6 +134,34 @@ class TestPoolUserAllocation:
     """
 
     @pytest.mark.asyncio
+    async def test_saturated_user_reservation_keeps_prior_reply_marker(self):
+        pool = _pool(capacity=1)
+        await pool.allocate_user(["Alpha"])
+        await pool.allocate_user(["Alpha"])
+        pool.mark_replied("Alpha", "用户")
+        assert pool.agent_available("Alpha") == 1
+        assert pool.release_unread("Alpha") == 0
+
+    @pytest.mark.asyncio
+    async def test_cancel_user_reservation_preserves_earlier_charge_and_priority(self):
+        pool = _pool(capacity=2)
+        await pool.allocate_user(["Alpha"])
+        assert await pool.allocate("Beta", ["Alpha", "Gamma"])
+        pending = asyncio.create_task(pool.allocate_user(["Alpha", "Beta"]))
+        async with asyncio.timeout(1):
+            while not pool._sems["Alpha"].locked():
+                await asyncio.sleep(0)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert pool.agent_available("Alpha") == 1
+        assert await pool.allocate("Gamma", ["Beta"])
+        pool.mark_replied("Alpha", "用户")
+        assert pool.agent_available("Alpha") == 2
+        assert pool.release_unread("Alpha") == 1
+        assert pool.agent_available("Alpha") == 2
+
+    @pytest.mark.asyncio
     async def test_user_message_consumes_own_slot(self):
         p = _pool()
         await p.allocate_user(["Alpha", "Beta"])
@@ -158,6 +204,16 @@ class TestPoolUserAllocation:
 # ------------------------------------------------------------------
 
 class TestMailboxWaitTimeout:
+    @pytest.mark.asyncio
+    async def test_new_round_drops_old_recipients_from_broadcast_accounting(self):
+        mailbox = MailboxHub()
+        for name in ("Alpha", "Beta", "Gamma"):
+            mailbox.create(name)
+        mailbox.start_round(["Alpha", "Beta", "Gamma"])
+        mailbox.start_round(["Alpha", "Gamma"])
+        assert mailbox.agent_names == ["Alpha", "Gamma"]
+        assert mailbox.send("Alpha", ["All"], "message") == 1
+
     @pytest.mark.asyncio
     async def test_wait_returns_none_on_timeout(self):
         hub = MailboxHub()

@@ -55,8 +55,6 @@ class HistoryContext:
         # (self.messages) is the append-only source; views are projections
         # that each agent compresses independently.
         self._views: dict[str, list[dict]] = {}
-        # Active agents list (set by engine._maybe_compress_history).  Used
-        # by compress_all to know which views to iterate over.
         self._active_agents: list[str] = []
 
     # ── Internal helpers ──────────────────────────────────────────────────
@@ -180,8 +178,8 @@ class HistoryContext:
         return self._provider
 
     def set_active_agents(self, agent_names: list[str]) -> None:
-        """Set agents whose persistent views participate in compression."""
-        self._active_agents = list(agent_names)
+        """Bind the engine's live roster; inactive views pause until rejoining."""
+        self._active_agents = agent_names
 
     def clear_agent_view(self, agent_name: str, keep_last: int = 0) -> int:
         """Clear messages from an agent's view (Leader 清理 agent 上下文).
@@ -271,14 +269,12 @@ class HistoryContext:
         # (3) the agent is the sender (agents see their own sends).  Active
         # agents list is set by engine; we lazily create views for agents as
         # they become active.
-        recipients = set(targets)
-        if "All" in recipients:
-            recipients = set(self._active_agents) | {sender}
         for agent_name in self._active_agents:
             if "All" in targets or agent_name in targets or agent_name == sender:
                 if agent_name not in self._views:
-                    self._views[agent_name] = []
-                self._views[agent_name].append(dict(msg))
+                    self._views[agent_name] = self.view_for_raw(agent_name)
+                else:
+                    self._views[agent_name].append(dict(msg))
 
         try:
             from nanobot.groupchat.history.history_settings import (  # noqa: PLC0415

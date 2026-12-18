@@ -30,21 +30,26 @@ class SearchPool:
 
     def __init__(self, agents: list[str], initial_per_agent: int | dict[str, int] = 2,
                  earn_per_output: float = 0.25) -> None:
-        self._agents = agents
         self._earn_per_output = earn_per_output
         self._lock = threading.Lock()
-        # Per-agent quotas: support dict (per-agent) or int (uniform)
-        if isinstance(initial_per_agent, dict):
-            self._initial_per = dict(initial_per_agent)
-            self._credits: dict[str, float] = {a: float(initial_per_agent.get(a, 2)) for a in agents}
-        else:
-            self._initial_per = {a: initial_per_agent for a in agents}
-            self._credits = {a: float(initial_per_agent) for a in agents}
-        self._initial = max(self._initial_per.values()) if self._initial_per else 2
-        # Fractional accumulator: sub-integer credits that haven't been awarded yet
-        self._fractional: dict[str, float] = {a: 0.0 for a in agents}
-        self._tool_calls: dict[str, int] = {a: 0 for a in agents}
-        self._outputs: dict[str, int] = {a: 0 for a in agents}
+        self._initial_per: dict[str, int] = {}
+        self._credits: dict[str, float] = {}
+        self._fractional: dict[str, float] = {}
+        self._tool_calls: dict[str, int] = {}
+        self._outputs: dict[str, int] = {}
+        for name in agents:
+            initial = initial_per_agent.get(name, 2) if isinstance(initial_per_agent, dict) else initial_per_agent
+            self.add_agent(name, initial)
+
+    def add_agent(self, name: str, initial: int) -> None:
+        """Initialize tool credits once under the same lock as spending."""
+        with self._lock:
+            if name in self._initial_per:
+                return
+            self._credits[name] = float(initial)
+            self._initial_per[name] = initial
+            self._fractional[name] = 0.0
+            self._tool_calls[name] = self._outputs[name] = 0
 
     @property
     def pool(self) -> float:
@@ -114,7 +119,7 @@ class SearchPool:
     def status(self) -> str:
         """Return pool status string with per-agent breakdown."""
         parts = []
-        for a in self._agents:
+        for a in self._initial_per:
             c = int(self._credits.get(a, 0))
             t = self._tool_calls.get(a, 0)
             parts.append(f"{a}:{c}💰({t}用)")

@@ -30,6 +30,8 @@ from nanobot.groupchat.runtime.tools.chatroom_tools import (
 )
 from nanobot.groupchat.runtime.user_ingress import UserIngress
 
+NO_LEADER_QUIET_SECONDS = 15.0
+
 # ── Poison-message guard (2026-09-16 review P2) ────────────────────────────
 # The 2026-09-13 anti-drop patch (94166f5f4) requeues a message whose
 # handling raised, so no user input is silently lost. Unconditional
@@ -249,6 +251,9 @@ class BroadcastContext(Protocol):
 
     # ── Private but accessed by broadcast ──
     _round: int
+    _active_agents: list[str]
+    _broadcast_tasks: dict[str, asyncio.Task]
+    _pending_join_queue: asyncio.Queue[str]
     _leader: str | None
     _debug_context: bool
     _request_log: list[dict[str, Any]]
@@ -257,6 +262,7 @@ class BroadcastContext(Protocol):
 
     # ── Methods ──
     def _send(self, text: str) -> Awaitable[None]: ...
+    def remove_agent(self, name: str) -> str: ...
     def _save_event(self, event_type: str, *, agent: str = "", content: str = "", extra: dict | None = None) -> None: ...
     def _add_message(self, sender: str, content: str, targets: list[str] | None = None) -> None: ...
     def _save_round_summary(self, round_num: int, agents_responded: int, comm_count: int = 0, duration: float = 0.0) -> None: ...
@@ -282,7 +288,6 @@ class BroadcastOrchestrator:
 
         self.exec_agents = list(agents)
         self.non_leader_agents = [a for a in agents if a != self.leader_name] if self.leader_name else list(agents)
-        self.total = len(self.exec_agents)
 
         # Defaults + user overrides via the cached gc_settings module
         # (was: raw path + inline json parse; see 2026-09-16 review).
@@ -308,66 +313,76 @@ class BroadcastOrchestrator:
         self.tasks: dict[asyncio.Task, str] = {}
         self.all_tasks: set[asyncio.Task] = set()
 
-    async def setup_tools_and_pools(self, spawn_fn: Callable[[str, int], asyncio.Task]) -> None:
-        """Initialize all shared resources for the round."""
+    def register_agent(self, name: str) -> None:
+        """Build tools before publishing membership and its two round budgets."""
+        if name in self.agent_tool_registries:
+            return
         from nanobot.groupchat.runtime.tools.chatroom_tools import (
             CachedSearchTool,
             ChatroomSendTool,
-            ClearContextTool,
-            EndDiscussionTool,
-            LeaderGate,
             ListMessagesTool,
-            ManageAgentTool,
             QuoteMessageTool,
-            SearchPool,
-            TransferCreditsTool,
             WaitTool,
         )
         from nanobot.tools.registry import ToolRegistry
 
-        # Build per-agent capacity from ranks
-        rank_cap = {"pawn": 2, "knight": 3, "bishop": 4, "queen": 5}
-        per_agent_cap: dict[str, int] = {}
-        for ag in self.exec_agents:
-            cfg = self.engine.registry.get(ag, {})
-            rank = cfg.get("rank", "pawn")
-            cap = rank_cap.get(rank, 3)
-            if ag == self.leader_name:
-                cap += 1  # leader gets +1
-            per_agent_cap[ag] = cap
+        base_reg = self.engine._get_agent_registry(name)
+        registry = ToolRegistry()
+        for tool_name in base_reg.tool_names:
+            tool = base_reg.get(tool_name)
+            if not tool or tool_name in ("chatroom_send", "wait"):
+                continue
+            if tool_name == "web_search":
+                tool = CachedSearchTool(tool, name, self._search_cache, search_pool=self.search_pool)
+            registry.register(tool)
+        send_tool = ChatroomSendTool(
+            mailbox=self.mailbox, agent_name=name, pool=self.pool,
+            search_pool=self.search_pool, leader_gate=self.leader_gate,
+            leader_name=self.leader_name, engine=self.engine,
+        )
+        wait_tool = WaitTool(mailbox=self.mailbox, agent_name=name, pool=self.pool)
+        wait_tool._send_tool = send_tool
+        registry.register(send_tool)
+        registry.register(wait_tool)
+        registry.register(QuoteMessageTool(mailbox=self.mailbox))
+        registry.register(ListMessagesTool(mailbox=self.mailbox))
 
-        # ConversationPool: rank-based per-agent, with settings fallback
-        pool_capacity_setting = self.gc_settings.get("context_pool_capacity", 0)
-        if pool_capacity_setting > 0:
-            # Settings override: uniform capacity
-            self.pool = ConversationPool(capacity=pool_capacity_setting, agents=list(self.exec_agents))
-        else:
-            # Rank-based per-agent capacity
-            self.pool = ConversationPool(agents=list(self.exec_agents), per_agent_capacity=per_agent_cap)
+        rank = self.engine.registry.get(name, {}).get("rank", "pawn")
+        capacity = {"pawn": 2, "knight": 3, "bishop": 4, "queen": 5}.get(rank, 3)
+        if name == self.leader_name:
+            capacity += 1
+        slots = self.gc_settings.get("context_pool_capacity", 0)
+        credits = self.gc_settings.get("context_points_per_agent", 0)
+        self.pool.add_agent(name, slots if slots > 0 else capacity)
+        self.search_pool.add_agent(name, credits if credits > 0 else capacity)
+        self.tracker.add_agent(name)
+        self.agent_tool_registries[name] = registry
+        if name not in self.exec_agents:
+            self.exec_agents.append(name)
+            if name != self.leader_name:
+                self.non_leader_agents.append(name)
+
+    async def setup_tools_and_pools(self, spawn_fn: Callable[[str, int], asyncio.Task]) -> None:
+        """Initialize all shared resources for the round."""
+        from nanobot.groupchat.runtime.tools.chatroom_tools import (
+            ClearContextTool,
+            EndDiscussionTool,
+            LeaderGate,
+            ManageAgentTool,
+            SearchPool,
+            TransferCreditsTool,
+        )
+        self.pool = ConversationPool()
         self.pool.ALLOCATE_TIMEOUT = float(self.gc_settings["allocate_timeout"])
-        # Attach pool to mailbox so nudge can skip pool-full agents (deadloop fix).
         self.mailbox.set_pool(self.pool)
-
-        await self.engine._send(f"threads {self.pool.status()}")
-
         self.tracker = AgentStatusTracker(
-            agents=self.exec_agents,
+            agents=[],
             leader=self.leader_name,
             edit_fn=getattr(self.engine, '_edit_fn', None),
             send_and_get_id_fn=getattr(self.engine, '_send_and_get_id_fn', None),
         )
-        await self.tracker.create_panel()
-
-        points_per_agent = self.gc_settings.get("context_points_per_agent", 0)
-        if points_per_agent > 0:
-            # Settings override: uniform search credits
-            search_initial = points_per_agent
-        else:
-            # Rank-based per-agent search credits (reuse per_agent_cap from pool)
-            search_initial = per_agent_cap
         self.search_pool = SearchPool(
-            agents=list(self.exec_agents),
-            initial_per_agent=search_initial,
+            agents=[],
             earn_per_output=self.gc_settings.get("tool_earn_per_output", 0.25),
         )
 
@@ -375,27 +390,9 @@ class BroadcastOrchestrator:
             self.leader_gate = LeaderGate(self.leader_name)
 
         for name in self.exec_agents:
-            base_reg = self.engine._get_agent_registry(name)
-            registry = ToolRegistry()
-            for tool_name in base_reg.tool_names:
-                tool = base_reg.get(tool_name)
-                if tool:
-                    if tool_name == "web_search":
-                        registry.register(CachedSearchTool(tool, name, self._search_cache, search_pool=self.search_pool))
-                    elif tool_name not in ("chatroom_send", "wait"):
-                        registry.register(tool)
-            send_tool = ChatroomSendTool(
-                mailbox=self.mailbox, agent_name=name, pool=self.pool,
-                search_pool=self.search_pool, leader_gate=self.leader_gate,
-                leader_name=self.leader_name, engine=self.engine,
-            )
-            wait_tool = WaitTool(mailbox=self.mailbox, agent_name=name, pool=self.pool)
-            wait_tool._send_tool = send_tool
-            registry.register(send_tool)
-            registry.register(wait_tool)
-            registry.register(QuoteMessageTool(mailbox=self.mailbox))
-            registry.register(ListMessagesTool(mailbox=self.mailbox))
-            self.agent_tool_registries[name] = registry
+            self.register_agent(name)
+        await self.engine._send(f"threads {self.pool.status()}")
+        await self.tracker.create_panel()
 
         if self.leader_name and self.leader_name in self.agent_tool_registries:
             manage_tool = ManageAgentTool(
@@ -501,14 +498,9 @@ async def broadcast_round(
     if hasattr(engine, "_session_tools_override"):
         engine._session_tools_override.clear()
 
-    # All agents participate — leader included as active agent
-    exec_agents = list(agents)
-    non_leader_agents = [a for a in agents if a != leader_name] if leader_name else list(agents)
-    total = len(exec_agents)
-
     # Announce broadcast start
     engine._save_event("round_start", extra={
-        "round": engine._round + 1,
+        "round": engine._round,
         "agents": list(agents),
         "mode": "broadcast",
         "leader": leader_name,
@@ -532,10 +524,13 @@ async def broadcast_round(
     # ═══════════════════════════════════════════════════════════════
 
     def _spawn_agent_task(name: str, idx: int) -> asyncio.Task:
-        """Re-spawn a single agent task (used by ManageAgentTool.restart)."""
+        """Launch initial members, late joins and leader-requested restarts."""
+        mailbox.activate(name)
         task = asyncio.create_task(_run_one(name, idx))
         orch.tasks[task] = name
         orch.all_tasks.add(task)
+        if name != leader_name:
+            orch._leader_agent_tasks[task] = name
         if hasattr(engine, '_broadcast_tasks'):
             engine._broadcast_tasks[name] = task
         return task
@@ -543,22 +538,19 @@ async def broadcast_round(
     await orch.setup_tools_and_pools(_spawn_agent_task)
 
     from nanobot.groupchat.display.broadcast_view import BroadcastView
-    view = BroadcastView(engine, orch.tracker, mailbox, orch.pool, orch.search_pool, list(agents), leader_name)
+    view = BroadcastView(engine, orch.tracker, mailbox, orch.pool, orch.search_pool, orch.exec_agents, leader_name)
 
     # Map back to local variables to keep downstream code unmodified for now
     exec_agents = orch.exec_agents
     non_leader_agents = orch.non_leader_agents
-    total = orch.total
+    total = len(exec_agents)
     gc_settings = orch.gc_settings
     pool = orch.pool
     tracker = orch.tracker
     search_pool = orch.search_pool
-    leader_gate = orch.leader_gate
     agent_tool_registries = orch.agent_tool_registries
-    _search_cache = orch._search_cache
     leader_end_event = orch.leader_end_event
     lifecycle = orch.lifecycle
-    _leader_agent_tasks = orch._leader_agent_tasks
     tasks = orch.tasks
     all_tasks = orch.all_tasks
 
@@ -580,7 +572,7 @@ async def broadcast_round(
         model_short = model.split("/")[-1]
 
         # ── Compute teammates list (must be before _build_agent_prompt call) ──
-        teammates = [a for a in agents if a != name]
+        teammates = [member for member in exec_agents if member != name and member in engine._active_agents]
 
         # In broadcast mode, all agents share the full history (relevant_agents=None).
         # Each agent sees user messages, system messages, and ALL teammates' final replies.
@@ -1561,8 +1553,6 @@ async def broadcast_round(
             mailbox.mark_agent_done(name)
 
     # ── Launch all agents (including leader) concurrently ──
-    for name in exec_agents:
-        mailbox.create(name)
     mailbox.start_round(active_agents=list(exec_agents))
     await _get_bus().emit(
         "round:started",
@@ -1570,22 +1560,10 @@ async def broadcast_round(
         leader=leader_name, round_num=getattr(engine, "_round", 0),
     )
 
-    # populate tasks dict previously initialized
-    for idx, name in enumerate(exec_agents):
-        task = asyncio.create_task(_run_one(name, idx))
-        tasks[task] = name
-        all_tasks.add(task)
-
-    # Register tasks on the engine so remove_agent() can cancel them mid-round
     if hasattr(engine, '_broadcast_tasks'):
         engine._broadcast_tasks.clear()
-        for task_obj, task_name in tasks.items():
-            engine._broadcast_tasks[task_name] = task_obj
-
-    # Populate _leader_agent_tasks so ManageAgentTool can cancel non-leader tasks
-    for task_obj, task_name in tasks.items():
-        if task_name != leader_name:
-            _leader_agent_tasks[task_obj] = task_name
+    for idx, name in enumerate(exec_agents):
+        _spawn_agent_task(name, idx)
 
     results: list[tuple[str, str | None, list[str]]] = []
     completed = 0
@@ -1624,10 +1602,6 @@ async def broadcast_round(
                     continue
                 try:
                     await ingress.handle_round_message(msg)
-                except asyncio.CancelledError:
-                    # Requeue so the message survives round teardown, then die.
-                    engine._input_queue.put_nowait(msg)
-                    raise
                 except Exception:
                     # Never let one bad message kill the listener silently —
                     # the 2026-09-13 14:42 incident lost a user message this
@@ -1671,63 +1645,25 @@ async def broadcast_round(
                     )
                 except asyncio.TimeoutError:
                     continue
-                # Skip if already running (duplicate notification) or the round
-                # no longer accepts activity (winding down / ended).
-                if new_name in {tasks[t] for t in tasks} or not lifecycle.accepts_interjection():
+                if new_name in engine._broadcast_tasks or not lifecycle.accepts_interjection():
                     continue
-                # Build tool registry for the new agent
-                base_reg = engine._get_agent_registry(new_name)
-                from nanobot.groupchat.runtime.tools.chatroom_tools import (
-                    CachedSearchTool,
-                    ChatroomSendTool,
-                    ListMessagesTool,
-                    QuoteMessageTool,
-                    WaitTool,
-                )
-                from nanobot.tools.registry import ToolRegistry
-                new_reg = ToolRegistry()
-                for tool_name in base_reg.tool_names:
-                    tool = base_reg.get(tool_name)
-                    if tool:
-                        if tool_name == "web_search":
-                            new_reg.register(CachedSearchTool(tool, new_name, _search_cache, search_pool=search_pool))
-                        elif tool_name not in ("chatroom_send", "wait"):
-                            new_reg.register(tool)
-                send_tool = ChatroomSendTool(
-                    mailbox=mailbox, agent_name=new_name, pool=pool,
-                    search_pool=search_pool, leader_gate=leader_gate,
-                    leader_name=leader_name, engine=engine,
-                )
-                wait_tool = WaitTool(mailbox=mailbox, agent_name=new_name, pool=pool)
-                wait_tool._send_tool = send_tool
-                new_reg.register(send_tool)
-                new_reg.register(wait_tool)
-                new_reg.register(QuoteMessageTool(mailbox=mailbox))
-                new_reg.register(ListMessagesTool(mailbox=mailbox))
-                agent_tool_registries[new_name] = new_reg
-                # Register with search pool (initialize credits for new agent)
-                async with search_pool._lock:
-                    search_pool._agents.append(new_name)
-                    search_pool._credits[new_name] = search_pool._initial
-                    search_pool._searches[new_name] = 0
-                    search_pool._outputs[new_name] = 0
-                # Register with conversation pool to prevent slot leaks
-                if pool and new_name not in pool._pending:
-                    pool._pending[new_name] = []
-                # Register with mailbox
-                mailbox.create(new_name)
-                mailbox._active_agents.add(new_name)
-                idx = total
-                total += 1
-                tracker.add_agent(new_name)
-                new_task = asyncio.create_task(_run_one(new_name, idx))
-                tasks[new_task] = new_name
-                all_tasks.add(new_task)
-                engine._broadcast_tasks[new_name] = new_task
-                await engine._send(
-                    f"✅ {new_name} 加入当前讨论\n"
-                    f"👥 当前成员: {', '.join(mailbox._active_agents)}"
-                )
+                retiring = [task for task, member in tasks.items() if member == new_name and not task.done()]
+                if retiring:
+                    await asyncio.gather(*retiring, return_exceptions=True)
+                if new_name not in engine._active_agents or not lifecycle.accepts_interjection():
+                    continue
+                try:
+                    orch.register_agent(new_name)
+                except Exception:
+                    logger.exception("Broadcast: failed to register {}", new_name)
+                    engine.remove_agent(new_name)
+                    await engine._send(f"❌ {new_name} 加入失败，已撤销本次加入")
+                    continue
+                ranks_map[new_name] = engine.registry[new_name].get("rank", "pawn")
+                mailbox.set_ranks(ranks_map, leader=leader_name or "")
+                total = len(exec_agents)
+                idx = exec_agents.index(new_name)
+                _spawn_agent_task(new_name, idx)
                 # Notify leader so it can assign tasks to the new agent
                 if leader_name and leader_name != new_name:
                     new_cfg = engine.registry.get(new_name, {})
@@ -1751,6 +1687,10 @@ async def broadcast_round(
                     f"{'Leader 是 ' + leader_name + '，等待 Leader 给你分配任务。' if leader_name and leader_name != new_name else '请开始工作。'}",
                 )
                 logger.info("Broadcast: dynamically spawned {} (idx={})", new_name, idx)
+                await engine._send(
+                    f"✅ {new_name} 加入当前讨论\n"
+                    f"👥 当前成员: {', '.join(mailbox._active_agents)}"
+                )
 
         join_task = asyncio.create_task(_join_listener())
 
@@ -1770,27 +1710,12 @@ async def broadcast_round(
         # the global timeout. This sentinel ends the round when the whole group
         # has fallen silent (all waiting) and the message history is stable.
         if leader_name is None:
-            _conv_quiet_secs = 15.0  # silence required before declaring convergence
-
             async def _watch_no_leader_convergence() -> None:
-                while True:
-                    await mailbox.all_waiting_event.wait()
-                    # All agents are simultaneously waiting — nothing new to say.
-                    # Give them one final short chance to interject, then check
-                    # the history stayed stable (no new exchanges during silence).
-                    _baseline_hist_len = len(mailbox.history)
-                    await asyncio.sleep(_conv_quiet_secs)
-                    if len(mailbox.history) == _baseline_hist_len:
-                        logger.info(
-                            "Broadcast: no leader and all agents waiting & silent — "
-                            "declaring discussion converged, ending round"
-                        )
-                        engine._leader_end_reason = "全员无新消息，讨论收敛"
-                        # WINDING_DOWN without flipping engine._running —
-                        # legacy parity: converged rounds keep the session alive.
-                        lifecycle.mark_winding_down("converged")
-                        return
-                    # New activity arrived during silence — re-arm and wait again.
+                await mailbox.wait_for_quiet(NO_LEADER_QUIET_SECONDS)
+                if lifecycle.accepts_interjection():
+                    logger.info("Broadcast: all active agents continuously idle, ending round")
+                    engine._leader_end_reason = "全员无新消息，讨论收敛"
+                    lifecycle.mark_winding_down("converged")
 
             convergence_sentinel = asyncio.create_task(_watch_no_leader_convergence())
             all_tasks.add(convergence_sentinel)
@@ -1863,7 +1788,7 @@ async def broadcast_round(
                             return_when=asyncio.FIRST_COMPLETED,
                         )
                         for dt in done_now:
-                            if dt in tasks:
+                            if dt in tasks and not dt.cancelled():
                                 try:
                                     name, content, tools_used_list, *_ = dt.result()
                                     completed += 1
@@ -1884,7 +1809,7 @@ async def broadcast_round(
                         if not task_obj.done() and task_name != leader_name:
                             await tracker.set_state(task_name, "cancelled", reason="leader ended")
                             task_obj.cancel()
-                elif t in tasks:
+                elif t in tasks and not t.cancelled():
                     try:
                         name, content, tools_used_list, *_ = t.result()
                         completed += 1
@@ -1971,7 +1896,7 @@ async def broadcast_round(
     comm_count = len(mailbox.history)
     round_duration = _time.time() - _round_t0
     engine._save_round_summary(
-        round_num=engine._round + 1,
+        round_num=engine._round,
         agents_responded=completed,
         comm_count=comm_count,
         duration=round_duration,

@@ -20,6 +20,7 @@ All acknowledgement strings for user messages originate here.
 
 from __future__ import annotations
 
+import asyncio
 from enum import Enum
 from typing import Any
 
@@ -105,18 +106,40 @@ class UserIngress:
             await get_bus().emit("summary:deferred", engine=self._engine)
             return IngressAction.SUMMARY_DEFERRED
 
+        charged = []
+        if self._lifecycle.accepts_interjection() and self._pool is not None:
+            try:
+                charged = await self._pool.allocate_user(self._mailbox.agent_names)
+            except asyncio.CancelledError:
+                self._hand_off(msg)
+                raise
+
         if not self._lifecycle.accepts_interjection():
-            self._engine._input_queue.put_nowait(msg)
-            self.parked = True
+            for name in charged:
+                self._pool.mark_replied(name, "用户")
+            self._hand_off(msg)
             logger.info(
                 "UserIngress: round winding down — message requeued for next round: {}",
                 msg[:60],
             )
             await get_bus().emit("user:message_requeued", engine=self._engine, message=msg)
-            await self._engine._send(QUEUED_NOTICE)
+            try:
+                await self._engine._send(QUEUED_NOTICE)
+            except Exception:
+                logger.exception("UserIngress: notice failed after queue handoff")
             return IngressAction.REQUEUED
 
         return await self._interject(msg)
+
+    def _hand_off(self, msg: str) -> None:
+        """Restore the consumed head ahead of later arrivals without yielding."""
+        queue = self._engine._input_queue
+        pending = queue.qsize()
+        queue.put_nowait(msg)
+        for _ in range(pending):
+            queue.put_nowait(queue.get_nowait())
+            queue.task_done()
+        self.parked = True
 
     # ── Between rounds ─────────────────────────────────────────────────────
 
@@ -131,12 +154,7 @@ class UserIngress:
     # ── Delivery ───────────────────────────────────────────────────────────
 
     async def _interject(self, msg: str) -> IngressAction:
-        """Deliver a mid-round user message: pool slot, mailbox, interrupt, history, echo."""
-        all_agent_names = list(self._mailbox.agent_names)
-        if self._pool is not None:
-            await self._pool.allocate_user(all_agent_names)
-
-        self._mailbox.create("用户")
+        """Commit to the mailbox synchronously before awaiting any receipt."""
         delivered = self._mailbox.send("用户", ["All"], msg)
         # ``mailbox.send`` is the delivery commit point.  The round listener
         # retries any exception escaping this method, so presentation work
